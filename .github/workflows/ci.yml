@@ -61,6 +61,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       POSTGRES_PASSWORD: c10c10c10
+      APP_DOMAIN: food.example.com
     steps:
       - uses: actions/checkout@v6
       - run: docker compose -f compose.yaml -f compose.vps.yaml config --quiet
