@@ -3,6 +3,7 @@
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
 import { Avatar } from "./profile";
+import { CommentThread } from "./comment-thread";
 import { api, kinds, macros, message, number, query, readable, shift, timeFormat, type FoodTableData } from "./model";
 
 export function FoodTable({ initialDate }: { initialDate: string }) {
@@ -54,6 +55,7 @@ export function FoodTable({ initialDate }: { initialDate: string }) {
     {data?.participating && <section className="panel food-table" aria-labelledby="standings-heading">
       <h2 id="standings-heading">Кто ведёт дневник</h2>
       <p className="subtle">{readable(data.weekStart)} – {readable(data.weekEnd)}. Место зависит от числа дней с записями за неделю.</p>
+      <p className="subtle">Открой строку участника, чтобы посмотреть блюда и оставить комментарий.</p>
       <table className="standings">
         <caption className="sr-only">Участники и их приёмы пищи за {readable(date)}</caption>
         <thead><tr><th scope="col">Участник</th><th scope="col">Дни недели</th><th scope="col">Ккал за день</th></tr></thead>
@@ -79,6 +81,7 @@ export function FoodTable({ initialDate }: { initialDate: string }) {
                     <span><strong>{number.format(meal.kcal)} ккал</strong><small>{macros.map(({key, short}) => short + " " + number.format(meal[key])).join(" · ")}</small></span>
                   </li>)}
                 </ul>}
+                {expanded === member.id && <CommentThread memberID={member.id} />}
               </td>
             </tr>
           </Fragment>)}

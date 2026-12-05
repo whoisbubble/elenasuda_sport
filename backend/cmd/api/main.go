@@ -28,6 +28,7 @@ import (
 var migrations embed.FS
 
 type app struct {
+	commentZone            *time.Location
 	provider               *http.Client
 	weekInFlight           atomic.Int32
 	authInFlight           atomic.Int32
@@ -63,6 +64,10 @@ func main() {
 }
 
 func run() error {
+	commentZone, err := time.LoadLocation(commentTimeZone)
+	if err != nil {
+		return fmt.Errorf("load comment time zone: %w", err)
+	}
 	origin := strings.TrimRight(env("PUBLIC_ORIGIN", "http://localhost:3000"), "/")
 	address, err := url.Parse(origin)
 	if err != nil || (address.Scheme != "https" && address.Scheme != "http") || address.Hostname() == "" || address.Path != "" || address.User != nil || address.RawQuery != "" || address.Fragment != "" {
@@ -98,10 +103,20 @@ func run() error {
 		return fmt.Errorf("migrate postgres: %w", err)
 	}
 
-	api := &app{db: db, provider: newProviderClient(), origin: origin, invite: os.Getenv("REGISTRATION_CODE"), apiKey: os.Getenv("DEEPSEEK_API_KEY"), aiPerUser: userLimit, aiGlobal: globalLimit, peakOnly: os.Getenv("DEEPSEEK_PEAK_ONLY") == "true"}
+	api := &app{db: db, commentZone: commentZone, provider: newProviderClient(), origin: origin, invite: os.Getenv("REGISTRATION_CODE"), apiKey: os.Getenv("DEEPSEEK_API_KEY"), aiPerUser: userLimit, aiGlobal: globalLimit, peakOnly: os.Getenv("DEEPSEEK_PEAK_ONLY") == "true"}
 	server := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: api.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 65 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	signals, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	workerCtx, cancelWorker := context.WithCancel(signals)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		api.cleanComments(workerCtx)
+	}()
+	defer func() {
+		cancelWorker()
+		<-workerDone
+	}()
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -177,6 +192,9 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/profile/avatar", a.session(a.removeAvatar))
 	mux.HandleFunc("GET /api/avatars/{id}", a.session(a.avatar))
 	mux.HandleFunc("GET /api/table", a.session(a.foodTable))
+	mux.HandleFunc("GET /api/comments/{id}", a.session(a.thread))
+	mux.HandleFunc("POST /api/comments/{id}", a.session(a.addComment))
+	mux.HandleFunc("DELETE /api/comments/{id}/{comment}", a.session(a.deleteComment))
 	mux.HandleFunc("PUT /api/goals", a.session(a.saveGoals))
 	mux.HandleFunc("GET /api/meals", a.session(a.meals))
 	mux.HandleFunc("POST /api/meals", a.session(a.saveMeal))

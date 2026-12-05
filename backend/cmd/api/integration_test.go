@@ -129,7 +129,7 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(payload))}, nil
 	})}
 
-	a := &app{db: db, origin: "http://localhost:3000", invite: "test-invite", apiKey: "test-key", provider: provider, aiPerUser: 2, aiGlobal: 4, peakOnly: true}
+	a := &app{db: db, commentZone: time.FixedZone(commentTimeZone, 10*60*60), origin: "http://localhost:3000", invite: "test-invite", apiKey: "test-key", provider: provider, aiPerUser: 2, aiGlobal: 4, peakOnly: true}
 	handler := a.routes()
 	request := func(method, path, body, cookie, origin string, status int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -224,6 +224,7 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 			t.Fatal("profile update lost existing avatar")
 		}
 		request("GET", avatar1, "", second.Value, "", 404)
+		request("GET", "/api/comments/1", "", second.Value, "", 404)
 		request("PUT", "/api/profile", `{"displayName":"Гость","shareDiary":true}`, second.Value, origin, 200)
 		request("GET", avatar1, "", second.Value, "", 200)
 		light := strings.NewReplacer(`"name":"Яйца"`, `"name":"Йогурт"`, `"kcal":220`, `"kcal":60`).Replace(entry)
@@ -245,8 +246,51 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 			strings.Contains(string(shared), "@example.test") {
 			t.Fatalf("incorrect table: %s", shared)
 		}
+		const commentPath = "/api/comments/1"
+		request("GET", commentPath, "", "", "", 401)
+		request("POST", commentPath, `{"body":"   "}`, second.Value, origin, 400)
+		request("POST", commentPath, `{"body":"Выглядит вкусно!"}`, second.Value, origin, 204)
+		request("POST", commentPath, `{"body":"Добавь рецепт"}`, second.Value, origin, 204)
+		start := commentWeek(time.Now(), a.commentZone)
+		var expired int64
+		if err := db.QueryRow(ctx, `
+         INSERT INTO comments(recipient_id,author_id,created_at,body) VALUES(1,2,$1,'Вчерашняя неделя') RETURNING id
+        `, start.Add(-time.Second)).Scan(&expired); err != nil {
+			t.Fatal(err)
+		}
+		thread := request("GET", commentPath, "", session, "", 200).Body.Bytes()
+		var replies struct {
+			ClearsAt time.Time
+			Comments []foodComment
+		}
+		if err := json.Unmarshal(thread, &replies); err != nil {
+			t.Fatal(err)
+		}
+		if len(replies.Comments) != 2 || replies.Comments[0].Author != "Гость" || replies.Comments[0].Body != "Выглядит вкусно!" ||
+			!replies.Comments[0].CanDelete || !replies.ClearsAt.Equal(start.AddDate(0, 0, 7)) {
+			t.Fatalf("unexpected current comment thread: %s", thread)
+		}
+		request("DELETE", fmt.Sprintf("%s/%d", commentPath, expired), "", session, origin, 404)
+		if err := a.purgeComments(ctx, start); err != nil {
+			t.Fatal(err)
+		}
+		var remaining int
+		if err := db.QueryRow(ctx, "SELECT count(*) FROM comments").Scan(&remaining); err != nil || remaining != 2 {
+			t.Fatalf("purge removed the wrong rows: %d, %v", remaining, err)
+		}
+		other := request("POST", "/api/register", strings.Replace(credentials, "a@example", "c@example", 1), "", origin, 200).Result().Cookies()[0]
+		request("PUT", "/api/profile", `{"displayName":"Читатель","shareDiary":true}`, other.Value, origin, 200)
+		request("GET", commentPath, "", other.Value, "", 200)
+		firstReply := fmt.Sprintf("%s/%d", commentPath, replies.Comments[0].ID)
+		secondReply := fmt.Sprintf("%s/%d", commentPath, replies.Comments[1].ID)
+		request("DELETE", firstReply, "", other.Value, origin, 404)
+		request("DELETE", firstReply, "", second.Value, origin, 204)
+		request("DELETE", secondReply, "", session, origin, 204)
+		request("POST", commentPath, `{"body":"До следующей недели"}`, second.Value, origin, 204)
 		request("PUT", "/api/profile", `{"displayName":"Повар","shareDiary":false}`, session, origin, 200)
 		request("GET", avatar1, "", second.Value, "", 404)
+		request("GET", commentPath, "", second.Value, "", 404)
+		request("POST", commentPath, `{"body":"Закрытый дневник"}`, second.Value, origin, 404)
 		after := request("GET", table, "", second.Value, "", 200).Body.String()
 		if strings.Contains(after, "Яйца") || strings.Contains(after, "Повар") {
 			t.Fatal("opted-out account remains visible")
@@ -291,5 +335,16 @@ func TestTokenCost(t *testing.T) {
 		if got != test.nanos {
 			t.Errorf("%s: got %d, want %d nanodollars", test.date, got, test.nanos)
 		}
+	}
+}
+
+func TestCommentWeekBoundary(t *testing.T) {
+	zone := time.FixedZone(commentTimeZone, 10*60*60)
+	monday := time.Date(2026, time.December, 7, 0, 0, 0, 0, zone)
+	if got := commentWeek(monday.Add(-time.Second), zone); !got.Equal(monday.AddDate(0, 0, -7)) {
+		t.Fatalf("Sunday goes to the previous week: %s", got)
+	}
+	if got := commentWeek(monday, zone); !got.Equal(monday) {
+		t.Fatalf("Monday midnight starts a new week: %s", got)
 	}
 }
