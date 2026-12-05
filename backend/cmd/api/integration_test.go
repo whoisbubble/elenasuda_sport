@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -59,11 +64,30 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	// Start with the schema and data from the currently deployed release.
+	initial, err := migrations.ReadFile("migrations/001_initial.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(ctx, string(initial)+`
+  CREATE TABLE schema_migrations (name text PRIMARY KEY);
+  INSERT INTO schema_migrations VALUES ('001_initial.sql');
+  INSERT INTO accounts(id,email,password_hash) OVERRIDING SYSTEM VALUE VALUES (900,'legacy@example.test','test');
+  INSERT INTO meals(id,account_id,kind,eaten_at,name,grams,kcal,protein,fat,carbs)
+   OVERRIDING SYSTEM VALUE VALUES (900,900,'lunch',now(),'Legacy meal',120,350,18,14,40);
+ `, pgx.QueryExecModeSimpleProtocol)
+	if err != nil {
+		t.Fatal("initialize previous release:", err)
+	}
 	if err := migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	if err := migrate(ctx, db); err != nil {
 		t.Fatal("second migration run:", err)
+	}
+	var retained string
+	if err := db.QueryRow(ctx, "SELECT name FROM meals WHERE account_id=900 AND id=900").Scan(&retained); err != nil || retained != "Legacy meal" {
+		t.Fatalf("migration must retain previous meals: %q, %v", retained, err)
 	}
 
 	calls := 0
@@ -169,6 +193,71 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 	usageBody := request("GET", "/api/usage", "", session, "", 200).Body.Bytes()
 	if err := json.Unmarshal(usageBody, &usage); err != nil || usage.Total.Input != 200 || usage.Total.Cached != 60 || usage.Total.Output != 40 || usage.Total.USD != 0.00009036 || usage.Unknown != 0 {
 		t.Fatalf("incorrect ledger %s (%v)", usageBody, err)
+	}
+
+	{
+		table := "/api/table?date=2026-12-05&tz=Asia%2FVladivostok"
+		avatar1 := "/api/avatars/1"
+		private := request("GET", table, "", session, "", 200)
+		if !strings.Contains(private.Body.String(), `"participating":false`) || strings.Contains(private.Body.String(), "Яйца") {
+			t.Fatal("private account showed a meal")
+		}
+		request("GET", table, "", "", "", 401)
+		request("PUT", "/api/profile", `{"displayName":" ","shareDiary":true}`, session, origin, 400)
+
+		var pixels bytes.Buffer
+		if err := jpeg.Encode(&pixels, image.NewRGBA(image.Rect(0, 0, avatarSize, avatarSize)), nil); err != nil {
+			t.Fatal(err)
+		}
+		avatarForm := `{"image":"data:image/jpeg;base64,` + base64.StdEncoding.EncodeToString(pixels.Bytes()) + `"}`
+		request("PUT", "/api/profile/avatar", `{"image":"data:image/svg+xml;base64,AAAA"}`, session, origin, 400)
+		request("PUT", "/api/profile/avatar", avatarForm, session, origin, 200)
+		ownPhoto := request("GET", avatar1, "", session, "", 200)
+		if ownPhoto.Header().Get("Content-Type") != "image/jpeg" || ownPhoto.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("private JPEG headers missing")
+		}
+		request("GET", avatar1, "", "", "", 401)
+		request("GET", avatar1, "", second.Value, "", 404)
+
+		firstProfile := request("PUT", "/api/profile", `{"displayName":"Повар","shareDiary":true}`, session, origin, 200)
+		if !strings.Contains(firstProfile.Body.String(), avatar1+"?v=1") {
+			t.Fatal("profile update lost existing avatar")
+		}
+		request("GET", avatar1, "", second.Value, "", 404)
+		request("PUT", "/api/profile", `{"displayName":"Гость","shareDiary":true}`, second.Value, origin, 200)
+		request("GET", avatar1, "", second.Value, "", 200)
+		light := strings.NewReplacer(`"name":"Яйца"`, `"name":"Йогурт"`, `"kcal":220`, `"kcal":60`).Replace(entry)
+		request("POST", "/api/meals", light, second.Value, origin, 201)
+		request("POST", "/api/meals", strings.Replace(light, "2026-12-04T22:00:00Z", "2026-12-03T22:00:00Z", 1), second.Value, origin, 201)
+
+		shared := request("GET", table, "", session, "", 200).Body.Bytes()
+		var board struct {
+			Participating bool
+			Members       []tableMember
+		}
+		if err := json.Unmarshal(shared, &board); err != nil {
+			t.Fatal(err)
+		}
+		if !board.Participating || len(board.Members) != 2 || board.Members[0].Name != "Гость" ||
+			board.Members[0].Rank != 1 || board.Members[0].Days != 2 || board.Members[0].Kcal != 60 ||
+			len(board.Members[0].Meals) != 1 || board.Members[0].Meals[0].Name != "Йогурт" ||
+			board.Members[1].Rank != 2 || board.Members[1].Kcal != 220 || !board.Members[1].Own ||
+			strings.Contains(string(shared), "@example.test") {
+			t.Fatalf("incorrect table: %s", shared)
+		}
+		request("PUT", "/api/profile", `{"displayName":"Повар","shareDiary":false}`, session, origin, 200)
+		request("GET", avatar1, "", second.Value, "", 404)
+		after := request("GET", table, "", second.Value, "", 200).Body.String()
+		if strings.Contains(after, "Яйца") || strings.Contains(after, "Повар") {
+			t.Fatal("opted-out account remains visible")
+		}
+		request("GET", avatar1, "", session, "", 200)
+		request("DELETE", "/api/profile/avatar", "", session, origin, 204)
+		request("GET", avatar1, "", session, "", 404)
+		request("PUT", "/api/profile/avatar", avatarForm, session, origin, 200)
+		if p := request("GET", "/api/profile", "", session, "", 200).Body.String(); !strings.Contains(p, avatar1+"?v=2") {
+			t.Fatalf("updating the avatar must change its URL: %s", p)
+		}
 	}
 
 	updated := strings.Replace(entry, `"kcal":220`, `"kcal":240`, 1)

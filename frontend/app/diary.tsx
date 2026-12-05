@@ -1,8 +1,9 @@
 "use client";
 
-import { BookOpen, ChartNoAxesColumn, ChevronLeft, ChevronRight, CirclePlus, Coffee, Cookie, Moon, Plus, Settings2, Sun } from "lucide-react";
+import { BookOpen, ChartNoAxesColumn, ChevronLeft, ChevronRight, CirclePlus, Coffee, Cookie, Moon, Plus, Settings2, Sun, UsersRound } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
 import { Brand } from "./auth";
+import { FoodTable } from "./food-table";
 import { MealEditor, type Editor } from "./meal-editor";
 import { Settings, Weekly } from "./panels";
 import { api, dateKey, empty, kinds, localDate, macros, message, monday, number, query, readable, RequestError, shift, sum, timeFormat, weekday, type Kind, type Meal, type Nutrition, type User } from "./model";
@@ -11,6 +12,7 @@ const icons = { breakfast: Coffee, lunch: Sun, dinner: Moon, snack: Cookie };
 const items = [
   { id: "diary", label: "Дневник", icon: BookOpen },
   { id: "week", label: "Неделя", icon: ChartNoAxesColumn },
+  { id: "table", label: "Таблица", icon: UsersRound },
   { id: "settings", label: "Настройки", icon: Settings2 },
 ] as const;
 type Page = typeof items[number]["id"];
@@ -69,6 +71,7 @@ export function Diary({ user }: { user: User }) {
       {date === "" ? <p role="status">Открываем дневник…</p> :
         page === "diary" ? <DayView date={date} today={today} goals={targets} reload={reload} onDate={setDate} onEditor={setEditor} /> :
         page === "week" ? <Weekly initialDate={date} goals={targets} ai={user.ai} /> :
+        page === "table" ? <FoodTable initialDate={date} /> :
         <Settings user={{ ...user, goals: targets }} onGoals={setTargets} />}
     </main>
     {editor && <MealEditor entry={editor} date={date} ai={user.ai} onClose={() => setEditor(null)} onSaved={saved} />}
@@ -101,7 +104,7 @@ function DayView({date, today, goals, reload, onDate, onEditor}: {
 
   return <>
     <div className="page-heading">
-      <div><p className="date-line">{readable(date)}<span> / </span>{localDate(date).getFullYear()}</p><h1>{dateTitle}</h1></div>
+      <div><p className="date-line">{readable(date)}<span> / </span>{localDate(date).getFullYear()}</p><h1 className="diary-date-title">{dateTitle}</h1></div>
       <button className="primary" type="button" onClick={() => onEditor({})}><Plus size={20} aria-hidden="true" /> Добавить еду</button>
     </div>
     <div className="calendar" aria-label="Дни недели">

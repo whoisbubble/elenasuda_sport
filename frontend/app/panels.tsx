@@ -2,6 +2,7 @@
 
 import { ChevronLeft, ChevronRight, LogOut, ScanLine } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import { ProfileSettings } from "./profile";
 import { api, count, dollars, empty, localDate, macros, message, monday, number, query, readable, shift, sum, timeFormat, weekday, type Insight, type Nutrition, type Receipt, type User, type Usage, type Week } from "./model";
 
 function Bill({ receipt }: { receipt: Receipt }) {
@@ -146,6 +147,7 @@ export function Settings({ user, onGoals }: { user: User; onGoals: (goals: Nutri
     <div className="page-heading"><h1>Настройки</h1></div>
     <div className="settings-layout">
       <div className="weekly-aside">
+        <ProfileSettings />
         <section className="panel">
           <h2>Дневные цели</h2>
           <p className="subtle">Задайте свои ориентиры для дневника.</p>

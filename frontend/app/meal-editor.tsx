@@ -2,31 +2,10 @@
 
 import { Camera, Check, Plus, ScanLine, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { preparePhoto } from "./photo";
 import { api, dateKey, dollars, kinds, macros, message, RequestError, type Estimate, type Kind, type Meal, type Portion, type Receipt, type Source } from "./model";
 
 export type Editor = { meal?: Meal; kind?: Kind };
-
-async function compress(file: File): Promise<string> {
-  if (file.size > 20_000_000) throw new Error("Выберите фото размером до 20 МБ.");
-  const url = URL.createObjectURL(file);
-  try {
-    const image = new Image();
-    image.src = url;
-    await image.decode().catch(() => { throw new Error("Выберите фото JPEG, PNG или WebP."); });
-    const ratio = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
-    const context = canvas.getContext("2d", { alpha: false });
-    if (!context) throw new Error("Не удалось обработать фото.");
-    context.fillStyle = "white";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/jpeg", 0.8);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
 
 function timeValue(value?: string) {
   const d = value ? new Date(value) : new Date();
@@ -106,7 +85,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
     setImage("");
     setPending("photo");
     try {
-      setImage(await compress(file));
+      setImage(await preparePhoto(file, "meal"));
     } catch (error) {
       setPhotoError(error instanceof Error ? error.message : "Не удалось открыть фото.");
     } finally { setPending(null); }

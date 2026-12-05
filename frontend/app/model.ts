@@ -6,6 +6,13 @@ export const kinds = {
 } as const;
 export type Kind = keyof typeof kinds;
 export type Nutrition = { kcal: number; protein: number; fat: number; carbs: number };
+export type Profile = { displayName: string; shareDiary: boolean; avatarUrl: string };
+export type FoodTableData = {
+  participating: boolean;
+  weekStart: string;
+  weekEnd: string;
+  members: { id: number; name: string; avatarUrl: string; rank: number; days: number; kcal: number; own: boolean; meals: Meal[] }[];
+};
 export type User = { email: string; goals: Nutrition; ai: boolean };
 export type Portion = Nutrition & { name: string; grams: number };
 export type Meal = Portion & { id: number; kind: Kind; eatenAt: string };
