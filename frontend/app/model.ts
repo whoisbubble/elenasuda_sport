@@ -13,6 +13,16 @@ export type FoodTableData = {
   weekEnd: string;
   members: { id: number; name: string; avatarUrl: string; rank: number; days: number; kcal: number; own: boolean; meals: Meal[] }[];
 };
+export type ActivityNote = { id: number; body: string; minutes: number };
+export type CoachingProfile = {
+  aim: "maintain" | "lose" | "gain" | "performance";
+  routine: string; age: number; height: number; weight: number;
+  formula: "" | "female" | "male"; activity: "low" | "light" | "moderate" | "high";
+};
+export type CoachState = {
+  attempted: boolean;
+  suggestion: { goals: Nutrition; advice: string; fromAi: boolean; receipt: Receipt | null } | null;
+};
 export type User = { email: string; goals: Nutrition; ai: boolean };
 export type Portion = Nutrition & { name: string; grams: number };
 export type Meal = Portion & { id: number; kind: Kind; eatenAt: string };
@@ -21,10 +31,10 @@ export type Source = { url: string; title: string };
 export type Estimate = Portion & { note: string; receipt: Receipt; sources: Source[] };
 export type Day = Nutrition & { date: string; count: number };
 export type Insight = { advice: string; receipt: Receipt };
-export type Week = { days: Day[]; insight: Insight | null };
+export type Week = { days: Day[]; insight: Insight | null; hasActivity: boolean };
 export type Usage = {
   total: Receipt; today: number; limit: number; unknown: number;
-  recent: { id: number; kind: "meal" | "week"; at: string; receipt: Receipt | null }[];
+  recent: { id: number; kind: "meal" | "week" | "goal"; at: string; receipt: Receipt | null }[];
 };
 export const macros = [
   { key: "protein", label: "Белки", short: "Б" },

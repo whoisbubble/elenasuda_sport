@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 
-const routes = /^(?:health|login|register|logout|me|goals|meals(?:\/[1-9][0-9]*)?|estimate|week|usage|profile(?:\/avatar)?|avatars\/[1-9][0-9]*|table|comments\/[1-9][0-9]*(?:\/[1-9][0-9]*)?)$/;
+const routes = /^(?:health|login|register|logout|me|goals|meals(?:\/[1-9][0-9]*)?|estimate|week|usage|profile(?:\/avatar)?|avatars\/[1-9][0-9]*|table|coaching|coach|activity(?:\/[1-9][0-9]*)?|comments\/[1-9][0-9]*(?:\/[1-9][0-9]*)?)$/;
 
 async function proxy(request: NextRequest, context: RouteContext<"/api/[...path]">) {
   const { path } = await context.params;

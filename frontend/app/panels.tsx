@@ -3,6 +3,7 @@
 import { ChevronLeft, ChevronRight, LogOut, ScanLine } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { ProfileSettings } from "./profile";
+import { CoachingSettings } from "./coaching";
 import { api, count, dollars, empty, localDate, macros, message, monday, number, query, readable, shift, sum, timeFormat, weekday, type Insight, type Nutrition, type Receipt, type User, type Usage, type Week } from "./model";
 
 function Bill({ receipt }: { receipt: Receipt }) {
@@ -86,8 +87,8 @@ export function Weekly({initialDate, goals, ai}: {initialDate: string; goals: Nu
             <p className="advice-text">{result.week.insight.advice}</p>
             <Bill receipt={result.week.insight.receipt} />
           </> : <>
-            <p className="subtle">В анализ попадут дневные суммы КБЖУ, количество записей и цели.</p>
-            {ai ? <button className="secondary" type="button" disabled={thinking || logged.length === 0} onClick={analyze}>{thinking ? "Готовим анализ…" : "Проанализировать неделю"}</button> :
+            <p className="subtle">В анализ попадут итоги КБЖУ, твоя цель, краткое описание режима и выдержки из заметок об активности.</p>
+            {ai ? <button className="secondary" type="button" disabled={thinking || (logged.length === 0 && !result.week.hasActivity)} onClick={analyze}>{thinking ? "Готовим анализ…" : "Проанализировать неделю"}</button> :
               <p className="subtle">Доступ появится после подключения ключа DeepSeek.</p>}
             {analysisError && <p className="error" role="alert">{analysisError}</p>}
           </>}
@@ -97,6 +98,7 @@ export function Weekly({initialDate, goals, ai}: {initialDate: string; goals: Nu
   </>;
 }
 
+const usageLabels = {meal:"Оценка порции",week:"Анализ недели",goal:"Совет по норме"};
 const targetLimits = { kcal: 10000, protein: 1000, fat: 1000, carbs: 2000 };
 
 export function Settings({ user, onGoals }: { user: User; onGoals: (goals: Nutrition) => void }) {
@@ -148,7 +150,7 @@ export function Settings({ user, onGoals }: { user: User; onGoals: (goals: Nutri
     <div className="settings-layout">
       <div className="weekly-aside">
         <ProfileSettings />
-        <section className="panel">
+        <section className="panel" id="daily-goals">
           <h2>Дневные цели</h2>
           <p className="subtle">Задайте свои ориентиры для дневника.</p>
           <form onSubmit={save} className="goal-form" autoComplete="off">
@@ -164,6 +166,12 @@ export function Settings({ user, onGoals }: { user: User; onGoals: (goals: Nutri
             {error && <p className="error" role="alert">{error}</p>}
           </form>
         </section>
+        <CoachingSettings ai={user.ai} onUse={(value) => {
+          setGoals(value);
+          setError("");
+          setNotice("Ориентир подставлен. Проверь значения и нажми «Сохранить цели».");
+          document.getElementById("daily-goals")?.scrollIntoView();
+        }} />
         <section className="panel account-panel">
           <h2>Аккаунт</h2><p>{user.email}</p>
           <button type="button" className="secondary" disabled={!!state} onClick={logout}><LogOut size={17} aria-hidden="true" />{state === "logout" ? "Выходим…" : "Выйти"}</button>
@@ -190,7 +198,7 @@ export function Settings({ user, onGoals }: { user: User; onGoals: (goals: Nutri
               {usage.recent.map((request) => {
                 const at = new Date(request.at);
                 return <li key={request.id}>
-                  <span>{request.kind === "meal" ? "Оценка порции" : "Анализ недели"}<small>{new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short" }).format(at)} · {timeFormat.format(at)}</small></span>
+                  <span>{usageLabels[request.kind]}<small>{new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short" }).format(at)} · {timeFormat.format(at)}</small></span>
                   {request.receipt ? <Bill receipt={request.receipt} /> : <small>Стоимость неизвестна</small>}
                 </li>;
               })}

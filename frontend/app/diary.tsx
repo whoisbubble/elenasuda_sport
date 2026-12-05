@@ -2,6 +2,7 @@
 
 import { BookOpen, ChartNoAxesColumn, ChevronLeft, ChevronRight, CirclePlus, Coffee, Cookie, Moon, Plus, Settings2, Sun, UsersRound } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
+import { ActivityLog } from "./activity";
 import { Brand } from "./auth";
 import { FoodTable } from "./food-table";
 import { MealEditor, type Editor } from "./meal-editor";
@@ -149,13 +150,17 @@ function DayView({date, today, goals, reload, onDate, onEditor}: {
             </ul>}
           </section>;
         })}
+        <ActivityLog key={date} date={date} />
       </section>
     </div>}
   </>;
 }
 
+const overTitles = { protein: "Белки выше цели", fat: "Жирность дня", carbs: "Углеводный перебор" };
+
 function Energy({ total, goals }: { total: Nutrition; goals: Nutrition }) {
   const delta = goals.kcal - total.kcal;
+  const over = macros.filter(({key}) => Math.round((total[key] - goals[key]) * 10) > 0);
   return <section className="energy" aria-labelledby="energy-title">
     <h2 id="energy-title">Баланс дня</h2>
     <div className="plate" style={{ "--progress": Math.min(1, total.kcal / goals.kcal) + "turn" } as CSSProperties}>
@@ -172,5 +177,10 @@ function Energy({ total, goals }: { total: Nutrition; goals: Nutrition }) {
         </dd>
       </div>)}
     </dl>
+    {over.length > 0 && <ul className="macro-over" aria-label="Превышения дневных целей">
+      {over.map(({key,label}) => <li key={key} className={key}>
+        <strong>{overTitles[key]}</strong><span>{label} +{number.format(total[key] - goals[key])} г к цели</span>
+      </li>)}
+    </ul>}
   </section>;
 }

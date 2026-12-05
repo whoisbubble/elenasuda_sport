@@ -3,6 +3,7 @@
 import { Camera, Check, Plus, ScanLine, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { preparePhoto } from "./photo";
+import { Dictation, appendDictation } from "./dictation";
 import { api, dateKey, dollars, kinds, macros, message, RequestError, type Estimate, type Kind, type Meal, type Portion, type Receipt, type Source } from "./model";
 
 export type Editor = { meal?: Meal; kind?: Kind };
@@ -168,6 +169,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
       {ai && <fieldset className="estimate-box" disabled={!!pending}>
         <legend><ScanLine size={17} aria-hidden="true" /> Оценка DeepSeek</legend>
         <label>Описание порции<textarea name="description" rows={2} maxLength={400} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Например, 3 варёных яйца или 200 г йогурта с названием бренда…" /></label>
+        <Dictation disabled={!!pending} onText={(text) => setDescription((current) => appendDictation(current,text,400))} />
         <label className="upload">
           <Camera size={19} aria-hidden="true" />
           <span>{image ? "Заменить фото" : "Добавить фото"}</span>

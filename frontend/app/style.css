@@ -342,3 +342,32 @@ body:has(.editor[open]) { overflow: hidden; }
 .comment-meta .icon-button { margin-left: auto; }
 .comment-form { display: grid; gap: .55rem; margin-top: .75rem; }
 .comment-thread > .secondary { margin-top: .45rem; }
+
+.activity-log { margin-top: 1rem; }
+.activity-log h2, .coaching-settings h2, .coach-card h3 { display: flex; align-items: center; gap: .45rem; }
+.activity-log .section-heading { align-items: center; }
+.activity-log .section-heading button { padding-inline: .62rem; }
+.activity-form, .coaching-form { display: grid; gap: .65rem; margin-top: .65rem; }
+.activity-entries { list-style: none; margin: 0; padding: 0; }
+.activity-entries li { border-top: 1px solid var(--line); }
+.activity-entries .entry { align-items: center; min-height: 48px; }
+.activity-entries .entry > span:first-child { text-align: left; white-space: pre-wrap; }
+.activity-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.activity-log > .notice, .coaching-settings > .notice, .coaching-settings > .error { margin-top: .6rem; }
+.dictation { margin: .35rem 0; }
+.dictation .secondary { min-height: 44px; }
+.coaching-form .primary { justify-self: start; }
+.coaching-form .measurements { padding: .55rem .65rem; background: var(--canvas); border-radius: var(--small-radius); }
+.measurements summary { min-height: 44px; padding-block: .6rem; cursor: pointer; font-weight: 800; }
+.measurements .numeric-fields + label { margin-top: .5rem; }
+.coach-card { margin-top: 1rem; padding: .75rem; background: #f3effb; border: 1px solid #dfd6f1; border-radius: var(--small-radius); }
+.coach-card .checkbox { margin-block: .55rem; }
+.coach-card .checkbox input { flex: 0 0 20px; }
+.coach-card .secondary, .coach-card .error, .coach-sources { margin-top: .65rem; }
+#daily-goals { scroll-margin-block: .75rem; }
+.macro-over { display: grid; gap: .4rem; margin: .95rem 0 0; padding: 0; list-style: none; }
+.macro-over li { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .15rem .5rem; padding: .45rem .60rem; background: #433257; border-radius: .55rem; }
+.macro-over strong { color: var(--lavender); font-size: .82rem; }
+.macro-over .fat strong { color: var(--coral); }
+.macro-over .carbs strong { color: var(--sky); }
+.macro-over span { color: #fff; font-size: .81rem; font-variant-numeric: tabular-nums; }

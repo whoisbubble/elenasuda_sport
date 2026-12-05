@@ -118,9 +118,18 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 				return nil, fmt.Errorf("photo and permitted search were not passed to provider")
 			}
 			reply = `{"name":"Яйца","grams":150,"kcal":220,"protein":18.5,"fat":15,"carbs":1,"note":"Проверьте вес."}`
+		} else if request.Instructions == coachPrompt {
+			data := request.Input[0].Content[0].Text
+			if !strings.Contains(data, "2800 ккал") || strings.Contains(data, "78 кг") || strings.Contains(data, "180 см") ||
+				strings.Contains(data, "@example.test") || strings.Contains(data, "Тренируюсь трижды") {
+				return nil, fmt.Errorf("coaching request exposed unnecessary details or missed the calculated target")
+			}
+			reply = "Стабильный режим поможет заметить, как меняется самочувствие. Начни с одного удобного шага."
 		} else {
 			data := request.Input[0].Content[0].Text
-			if strings.Contains(data, "a@example.test") || strings.Contains(data, "Яйца") || !strings.Contains(data, "220") {
+			hasFood := strings.Contains(data, "220")
+			hasActivity := strings.Contains(data, "Силовая на ноги") && strings.Contains(data, "42 указанных") && strings.Contains(data, "Тренируюсь трижды")
+			if strings.Contains(data, "@example.test") || strings.Contains(data, "Яйца") || (!hasFood && !hasActivity) {
 				return nil, fmt.Errorf("weekly request must only include aggregates")
 			}
 			reply = "Сравнивайте дни, в которые внесены все приёмы пищи."
@@ -193,6 +202,41 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 	usageBody := request("GET", "/api/usage", "", session, "", 200).Body.Bytes()
 	if err := json.Unmarshal(usageBody, &usage); err != nil || usage.Total.Input != 200 || usage.Total.Cached != 60 || usage.Total.Output != 40 || usage.Total.USD != 0.00009036 || usage.Unknown != 0 {
 		t.Fatalf("incorrect ledger %s (%v)", usageBody, err)
+	}
+
+	// Only the signed-in owner can read or mutate activity and coaching inputs.
+	activityPath := "/api/activity?date=2026-12-05&tz=Asia%2FVladivostok"
+	activityEdit := "/api/activity/1?date=2026-12-05&tz=Asia%2FVladivostok"
+	request("POST", activityPath, `{"body":"Силовая на ноги","minutes":30}`, second.Value, origin, 201)
+	request("PUT", activityEdit, `{"body":"Чужие данные","minutes":12}`, session, origin, 404)
+	request("DELETE", "/api/activity/1", "", session, origin, 404)
+	if body := request("GET", activityPath, "", session, "", 200).Body.String(); strings.Contains(body, "Силовая") {
+		t.Fatal("private activity was exposed")
+	}
+	request("PUT", activityEdit, `{"body":"Силовая на ноги","minutes":42}`, second.Value, origin, 200)
+	request("PUT", "/api/coaching", `{"aim":"maintain","routine":"Тренируюсь трижды","age":32,"weight":78,"height":180,"formula":"male","activity":"light"}`, second.Value, origin, 200)
+	request("POST", "/api/coach", `{"confirmed":false}`, second.Value, origin, 400)
+	result := request("POST", "/api/coach", `{"confirmed":true}`, second.Value, origin, 200)
+	if !strings.Contains(result.Body.String(), `"kcal":2800`) || !strings.Contains(result.Body.String(), `"fromAi":true`) {
+		t.Fatalf("coach did not return the checked estimate: %s", result.Body)
+	}
+	request("POST", "/api/coach", `{"confirmed":true}`, second.Value, origin, 200)
+	if calls != 3 {
+		t.Fatalf("daily coaching request was charged twice: %d", calls)
+	}
+	if got := request("GET", "/api/me", "", second.Value, "", 200).Body.String(); !strings.Contains(got, `"kcal":2000`) {
+		t.Fatal("coaching changed targets without confirmation")
+	}
+	if got := request("GET", weekURL, "", second.Value, "", 200).Body.String(); !strings.Contains(got, `"hasActivity":true`) {
+		t.Fatalf("week does not expose activity-only state: %s", got)
+	}
+	request("POST", weekURL, "", second.Value, origin, 200)
+	if calls != 4 {
+		t.Fatalf("activity-only week was not analyzed: %d", calls)
+	}
+	request("DELETE", "/api/activity/1", "", second.Value, origin, 204)
+	if got := request("GET", weekURL, "", second.Value, "", 200).Body.String(); !strings.Contains(got, `"insight":null`) {
+		t.Fatal("activity change did not invalidate the weekly insight")
 	}
 
 	{
@@ -346,5 +390,27 @@ func TestCommentWeekBoundary(t *testing.T) {
 	}
 	if got := commentWeek(monday, zone); !got.Equal(monday) {
 		t.Fatalf("Monday midnight starts a new week: %s", got)
+	}
+}
+
+func TestGoalCalculation(t *testing.T) {
+	p := coachingProfile{Aim: "maintain", Age: 32, Weight: 78, Height: 180, Formula: "male", Activity: "light"}
+	target, reason := calculateGoals(p)
+	if reason != "" || target != (goals{Kcal: 2800, Protein: 140, Fat: 93, Carbs: 351}) {
+		t.Fatalf("bad estimate: %+v %s", target, reason)
+	}
+	p.Aim = "lose"
+	lighter, reason := calculateGoals(p)
+	if reason != "" || lighter.Kcal != 2600 {
+		t.Fatalf("unexpected cautious loss estimate: %+v %s", lighter, reason)
+	}
+	p.Weight = 51
+	if _, reason := calculateGoals(p); reason == "" {
+		t.Fatal("underweight calculation should be unavailable")
+	}
+	p.Weight = 78
+	p.Age = 17
+	if _, reason := calculateGoals(p); reason == "" {
+		t.Fatal("minor must not receive a suggestion")
 	}
 }
