@@ -1,50 +1,101 @@
 "use client";
 
-import { Camera, ScanBarcode } from "lucide-react";
+import { Camera, ScanBarcode, Search, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { barcodeFromPhoto, productCode } from "./barcode";
 import { LiveBarcode } from "./live-barcode";
-import { api, macros, message, number, RequestError, type Nutrition, type Portion, type Source } from "./model";
+import { preparePhoto } from "./photo";
+import { api, dollars, macros, message, number, RequestError, type Nutrition, type Portion, type Receipt, type Source } from "./model";
 
-type Product = Nutrition & { name: string; brand: string; unit: "г" | "мл"; url: string };
+type Product = Nutrition & {
+  name: string;
+  brand: string;
+  unit: "г" | "мл";
+  provider: "perek" | "openfoodfacts" | "label";
+  url?: string;
+  note?: string;
+  receipt?: Receipt;
+};
+type Matches = { items: Product[]; similar: boolean };
 
-export function ProductScanner({ disabled, onBusy, onApply }: {
-  disabled: boolean; onBusy: (busy: boolean) => void; onApply: (portion: Portion, note: string, source: Source) => void;
+function attribution(product: Product): Source | undefined {
+  if (!product.url) return undefined;
+  return { title: "Данные: " + (product.provider === "perek" ? "perek.us" : "Open Food Facts"), url: product.url };
+}
+
+export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
+  disabled: boolean;
+  ai: boolean;
+  onBusy: (busy: boolean) => void;
+  onApply: (portion: Portion, note: string, source?: Source) => void;
+  onDescribe: (name: string) => void;
 }) {
   const [live, setLive] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
+  const [query, setQuery] = useState("");
   const [code, setCode] = useState("");
+  const [matches, setMatches] = useState<Matches>();
   const [product, setProduct] = useState<Product>();
+  const [labelReceipt, setLabelReceipt] = useState<Receipt>();
   const [amount, setAmount] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
 
-  async function lookup(raw: string) {
-    const digits = productCode(raw);
-    if (!digits) throw new Error("Проверьте цифры с упаковки. Приложение принимает товарные коды с правильной контрольной цифрой.");
-    setCode(digits);
-    setStatus("Ищем продукт…");
-    setProduct(await api<Product>("products/" + digits));
+  function select(result: Product) {
+    setProduct(result);
+    setMatches(undefined);
+    setAmount("");
+    setError("");
+  }
+
+  async function run(statusText: string, action: () => Promise<void>) {
+    if (disabled) return;
+    setLive(false);
+    setProduct(undefined);
+    setMatches(undefined);
+    setLabelReceipt(undefined);
+    setError("");
+    setStatus(statusText);
+    onBusy(true);
+    try { await action(); }
+    catch (error) {
+      setError(error instanceof RequestError ? message(error) : error instanceof Error ? error.message : message(error));
+      if (error instanceof RequestError) setLabelReceipt(error.receipt);
+      setShowSearch(true);
+    } finally { setStatus(""); onBusy(false); }
   }
 
   async function find(raw: string | File = code) {
-    setLive(false);
-    setError("");
-    setProduct(undefined);
-    setAmount("");
-    onBusy(true);
-    try {
+    await run(typeof raw === "string" ? "Ищем по коду…" : "Читаем код с фото…", async () => {
+      let digits: string | undefined;
       if (typeof raw === "string") {
-        await lookup(raw);
-        return;
+        digits = productCode(raw);
+      } else {
+        if (raw.size > 20_000_000) throw new Error("Выбери фото размером до 20 МБ.");
+        const url = URL.createObjectURL(raw);
+        try { digits = await barcodeFromPhoto(url); }
+        finally { URL.revokeObjectURL(url); }
       }
-      if (raw.size > 20_000_000) throw new Error("Выберите фото размером до 20 МБ.");
-      setStatus("Читаем код с фото…");
-      const url = URL.createObjectURL(raw);
-      try { await lookup(await barcodeFromPhoto(url)); }
-      finally { URL.revokeObjectURL(url); }
-    } catch (error) {
-      setError(error instanceof RequestError ? message(error) : error instanceof Error ? error.message : message(error));
-    } finally { setStatus(""); onBusy(false); }
+      if (!digits) throw new Error("Проверь цифры под штрихкодом или попробуй поиск по названию.");
+      setCode(digits);
+      setStatus("Ищем по коду…");
+      select(await api<Product>("products/" + digits));
+    });
+  }
+
+  async function search() {
+    await run("Ищем по названию…", async () => {
+      setMatches(await api<Matches>("products/search?" + new URLSearchParams({ q: query.trim() }).toString()));
+    });
+  }
+
+  async function readLabel(file: File) {
+    await run("Читаем таблицу КБЖУ…", async () => {
+      const image = await preparePhoto(file, "label");
+      const result = await api<Product>("label", { method:"POST", body:{ image, name:query.trim() } });
+      setLabelReceipt(result.receipt);
+      select(result);
+    });
   }
 
   const normalizedAmount = amount.trim().replace(",", ".");
@@ -58,9 +109,10 @@ export function ProductScanner({ disabled, onBusy, onApply }: {
     carbs: Math.round(product.carbs * quantity / 10) / 10,
   } : undefined;
   const tooLarge = portion && (portion.kcal > 10000 || portion.protein > 1000 || portion.fat > 1000 || portion.carbs > 2000);
+  const source = product ? attribution(product) : undefined;
 
   return <fieldset className="estimate-box" disabled={disabled}>
-    <legend><ScanBarcode size={17} aria-hidden="true" /> Поиск по коду упаковки</legend>
+    <legend><ScanBarcode size={17} aria-hidden="true" /> Поиск продукта</legend>
     {live ? <LiveBarcode onCode={(value) => void find(value)} onClose={() => setLive(false)} /> :
       <div className="barcode-actions">
         <button className="primary" type="button" onClick={() => {setError("");setLive(true);}}>
@@ -73,25 +125,62 @@ export function ProductScanner({ disabled, onBusy, onApply }: {
         }} /></label>
       </div>}
     <div className="inline-fields">
-      <label>Цифры под штрихкодом<input inputMode="numeric" value={code} maxLength={23} onChange={(event) => {
-        setCode(event.target.value); setProduct(undefined); setError("");
-      }} /></label>
+      <label>Цифры под штрихкодом<input name="barcode" inputMode="numeric" value={code} maxLength={23}
+        onChange={(event) => {setCode(event.target.value);setProduct(undefined);setError("");}}
+        onKeyDown={(event) => {if (event.key === "Enter") {event.preventDefault();if (code.trim()) void find();}}} /></label>
       <button type="button" className="secondary" disabled={!code.trim()} onClick={() => void find()}>Найти продукт</button>
     </div>
+    {!showSearch && <button className="link" type="button" onClick={() => setShowSearch(true)}>Искать по названию</button>}
     {status && <p role="status">{status}</p>}
     {error && <p className="error" role="alert">{error}</p>}
-    {product && <div className="product-result">
+    {showSearch && <div className="catalog-fallback">
+      <div className="inline-fields">
+        <label>Название и бренд<input name="product-name" value={query} maxLength={100} placeholder="Например, сайра Вкусные консервы…"
+          onChange={(event) => { setQuery(event.target.value);setMatches(undefined);setError(""); }}
+          onKeyDown={(event) => {if (event.key === "Enter") {event.preventDefault();if (query.trim().length >= 2) void search();}}} /></label>
+        <button className="secondary" type="button" disabled={query.trim().length < 2} onClick={() => void search()}><Search size={16} aria-hidden="true" /> Искать</button>
+      </div>
+      {matches?.items.length === 0 && <p className="field-note" role="status">По названию ничего не нашлось. Сними таблицу КБЖУ на упаковке.</p>}
+      {!!matches?.items.length && <>
+        <p className="field-note">{matches.similar ? "Нашлись похожие товары. Сверь упаковку перед выбором." : "Выбери свой товар и сравни КБЖУ с упаковкой."}</p>
+        <ul className="catalog-matches">
+          {matches.items.map((item, index) => <li key={(item.url ?? item.name) + index}>
+            <button type="button" className="entry" onClick={() => select(item)}>
+              <span><b>{item.name}</b>{item.brand && <small>{item.brand}</small>}</span>
+              <span>{number.format(item.kcal)} ккал / 100 {item.unit}</span>
+            </button>
+            {item.url && <a className="field-note" href={item.url} target="_blank" rel="noreferrer">Данные: perek.us</a>}
+          </li>)}
+        </ul>
+      </>}
+      {ai && !product && <div className="catalog-label">
+        <p className="field-note">Если товара нет, сфотографируй таблицу КБЖУ на 100 г или 100 мл.</p>
+        <label className="upload"><Camera size={18} aria-hidden="true" /> Фото таблицы КБЖУ
+          <input type="file" name="label-photo" accept="image/*" onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void readLabel(file);
+          }} />
+        </label>
+        <button type="button" className="link" onClick={() => onDescribe(query.trim())}>
+          <Sparkles size={16} aria-hidden="true" /> Оценить по описанию
+        </button>
+      </div>}
+    </div>}
+    {labelReceipt && <p className="bill" role="status">{dollars.format(labelReceipt.usd)} · {labelReceipt.input + labelReceipt.output} токенов за чтение этикетки</p>}
+    {product && <div className="product-result" aria-live="polite">
       <strong>{product.name}{product.brand && " · " + product.brand}</strong>
       <p className="field-note">На 100 {product.unit} · {number.format(product.kcal)} ккал · {macros.map(({key, short}) => short + " " + number.format(product[key])).join(" · ")}</p>
-      <a href={product.url} target="_blank" rel="noreferrer">Карточка Open Food Facts</a>
+      {source && <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>}
+      {product.provider === "label" && <p className="field-note">{product.note || "Прочитано с этикетки. Сверь цифры на фото."}</p>}
       <div className="inline-fields">
-        <label>{product.unit === "г" ? "Вес порции, г" : "Объём порции, мл"}<input inputMode="decimal" maxLength={7} value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+        <label>{product.unit === "г" ? "Вес порции, г" : "Объём порции, мл"}<input name="product-quantity" inputMode="decimal" maxLength={7} value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
         <button type="button" className="secondary" disabled={!portion || tooLarge} onClick={() => {
-          if (portion) onApply(portion, `По Open Food Facts для ${number.format(quantity)} ${product.unit}. Сверьте продукт с упаковкой.`, {title: "Open Food Facts", url: product.url});
+          if (portion) onApply(portion, `КБЖУ для ${number.format(quantity)} ${product.unit}. Сверь порцию перед сохранением.`, source);
         }}>Подставить КБЖУ</button>
       </div>
       {tooLarge && <p className="error" role="alert">КБЖУ порции выше допустимых значений дневника.</p>}
-      {amount && !portion && <p className="field-note">Введите количество от 0,1 до 10 000 с точностью до одного знака.</p>}
+      {amount && !portion && <p className="field-note">Введи количество от 0,1 до 10 000 с точностью до одного знака.</p>}
     </div>}
   </fieldset>;
 }

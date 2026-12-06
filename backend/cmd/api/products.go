@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -97,6 +98,21 @@ func (a *app) product(w http.ResponseWriter, r *http.Request, _ account) {
 		fail(w, 400, "Проверьте цифры под штрихкодом упаковки.")
 		return
 	}
+	var perekErr error
+	if a.perekKey != "" {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		product, err := a.perekBarcode(ctx, code)
+		cancel()
+		if err == nil {
+			send(w, 200, product)
+			return
+		}
+		perekErr = err
+		if !errors.Is(err, errUnknownProduct) && !errors.Is(err, errIncompleteProduct) {
+			slog.Warn("perek.us barcode lookup failed", "error", err)
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 
@@ -111,7 +127,14 @@ func (a *app) product(w http.ResponseWriter, r *http.Request, _ account) {
 	}
 	switch {
 	case errors.Is(err, errUnknownProduct):
-		fail(w, 404, "Код считан, но товара нет в Open Food Facts. Добавьте фото таблицы КБЖУ или введите цифры вручную.")
+		switch {
+		case errors.Is(perekErr, errIncompleteProduct):
+			fail(w, 422, "Товар есть в каталоге, но КБЖУ неполные. Попробуй поиск по названию или фото этикетки.")
+		case perekErr != nil && !errors.Is(perekErr, errUnknownProduct):
+			fail(w, 502, "Один из каталогов не ответил. Попробуй поиск по названию или фото этикетки.")
+		default:
+			fail(w, 404, "Код считан, но товар не найден. Попробуй поиск по названию.")
+		}
 		return
 	case err != nil:
 		fail(w, 502, "Open Food Facts сейчас не ответил. Попробуйте позже или используйте этикетку.")
@@ -126,11 +149,6 @@ func (a *app) product(w http.ResponseWriter, r *http.Request, _ account) {
 		converted := *p.Values.KJ / 4.184
 		kcal = &converted
 	}
-	if name == "" || kcal == nil || protein == nil || fat == nil || carbs == nil ||
-		*kcal < 0 || *kcal > 1000 || min(*protein, *fat, *carbs) < 0 || max(*protein, *fat, *carbs) > 100 {
-		fail(w, 422, "Товар найден, но КБЖУ в базе неполные. Сверьте данные с этикеткой.")
-		return
-	}
 	unit := "г"
 	switch strings.ToLower(strings.TrimSpace(p.Unit)) {
 	case "ml", "cl", "dl", "l":
@@ -139,11 +157,10 @@ func (a *app) product(w http.ResponseWriter, r *http.Request, _ account) {
 	if strings.EqualFold(p.Basis, "100ml") {
 		unit = "мл"
 	}
-	macrosEnergy := 4*(*protein+*carbs) + 9*(*fat)
-	if (unit == "г" && *protein+*fat+*carbs > 105) || (*kcal == 0 && macrosEnergy >= 20) {
-		fail(w, 422, "Данные КБЖУ в карточке противоречат друг другу. Используйте этикетку на упаковке.")
+	if name == "" || !completeProduct(kcal, protein, fat, carbs, unit) {
+		fail(w, 422, "Товар найден, но КБЖУ в карточке неполные или противоречивые. Сверь значения на этикетке.")
 		return
 	}
-	send(w, 200, map[string]any{"name": name, "brand": p.Brands, "kcal": *kcal, "protein": *protein, "fat": *fat, "carbs": *carbs,
-		"unit": unit, "url": "https://world.openfoodfacts.org/product/" + code})
+	send(w, 200, productView{Name: name, Brand: p.Brands, Kcal: *kcal, Protein: *protein, Fat: *fat, Carbs: *carbs,
+		Unit: unit, Provider: "openfoodfacts", URL: "https://world.openfoodfacts.org/product/" + code})
 }

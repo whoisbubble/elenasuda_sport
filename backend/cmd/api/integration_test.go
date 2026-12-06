@@ -92,8 +92,25 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 
 	calls := 0
 	provider := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "perek.us" {
+			if r.Header.Get("Authorization") != "" || r.Header.Get("X-Api-Key") != "test-catalog-key" {
+				return nil, fmt.Errorf("wrong credentials sent to perek.us")
+			}
+			const match = `{"name":"Сайра","brand":{"name":"Вкусные консервы"},"barcodes":["4607175484688"],"unit":"г","url":"https://perek.us/food/vkusnye-konservy/sayra","per100":{"kcal":261,"protein":18,"fat":21,"carbs":0}}`
+			status, body := 404, "{}"
+			switch r.URL.Path {
+			case "/api/v1/foods/barcode/4607175484688":
+				status, body = 200, `{"food":`+match+`}`
+			case "/api/v1/foods/search":
+				if r.URL.Query().Get("q") != "Сайра + соль" || r.URL.Query().Get("limit") != "8" {
+					return nil, fmt.Errorf("invalid search parameters")
+				}
+				status, body = 200, `{"similar":true,"foods":[`+match+`,{"name":"Неполная карточка","unit":"г","url":"https://perek.us/food/no-info","per100":{}}]}`
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}
 		if r.URL.Host == "world.openfoodfacts.org" {
-			if r.Header.Get("Authorization") != "" {
+			if r.Header.Get("Authorization") != "" || r.Header.Get("X-Api-Key") != "" {
 				return nil, fmt.Errorf("private key sent to product catalog")
 			}
 			if r.URL.Path == "/api/v2/product/036000291452.json" {
@@ -106,7 +123,7 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(payload))}, nil
 		}
 		calls++
-		if r.URL.String() != "https://api.deepseek.com/responses" || r.Header.Get("Authorization") != "Bearer test-key" {
+		if r.URL.String() != "https://api.deepseek.com/responses" || r.Header.Get("Authorization") != "Bearer test-key" || r.Header.Get("X-Api-Key") != "" {
 			return nil, fmt.Errorf("unexpected provider request")
 		}
 		var request struct {
@@ -131,6 +148,16 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 				return nil, fmt.Errorf("photo and permitted search were not passed to provider")
 			}
 			reply = `{"status":"ok","name":"Яйца","items":[{"name":"Яйца","basis":"100g","quantity":150,"energy":146.667,"energyUnit":"kcal","protein":12.333,"fat":10,"carbs":0.667,"source":"reference"}],"note":"Проверьте вес."}`
+		} else if request.Instructions == labelPrompt {
+			parts := request.Input[0].Content
+			if len(parts) != 2 || parts[1].Type != "input_image" || len(request.Tools) != 0 {
+				return nil, fmt.Errorf("label must use photo only without external search")
+			}
+			if strings.Contains(parts[0].Text, "Нечитаемая") {
+				reply = `{"status":"clarify","note":"Пересними нижнюю строку с углеводами."}`
+			} else {
+				reply = `{"status":"ok","item":{"name":"Напиток","basis":"100ml","quantity":100,"source":"label","energy":167.36,"energyUnit":"kj","protein":0,"fat":0,"carbs":10},"note":"Значения на 100 мл."}`
+			}
 		} else if request.Instructions == coachPrompt {
 			data := request.Input[0].Content[0].Text
 			if !strings.Contains(data, "2800 ккал") || strings.Contains(data, "78 кг") || strings.Contains(data, "180 см") ||
@@ -151,7 +178,7 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(payload))}, nil
 	})}
 
-	a := &app{db: db, commentZone: time.FixedZone(commentTimeZone, 10*60*60), origin: "http://localhost:3000", invite: "test-invite", apiKey: "test-key", provider: provider, aiPerUser: 2, aiGlobal: 4, peakOnly: true}
+	a := &app{db: db, commentZone: time.FixedZone(commentTimeZone, 10*60*60), origin: "http://localhost:3000", invite: "test-invite", apiKey: "test-key", provider: provider, perekKey: "test-catalog-key", aiPerUser: 2, aiGlobal: 6, peakOnly: true}
 	handler := a.routes()
 	request := func(method, path, body, cookie, origin string, status int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -416,6 +443,24 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 			t.Fatalf("expected one transferred meal, got %+v (%v)", result, err)
 		}
 	})
+	chosen := request("GET", "/api/products/4607175484688", "", session, "", 200)
+	if body := chosen.Body.String(); !strings.Contains(body, `"provider":"perek"`) || !strings.Contains(body, `"carbs":0`) || strings.Contains(body, "test-catalog-key") {
+		t.Fatalf("unexpected barcode result: %s", body)
+	}
+	byName := request("GET", "/api/products/search?q=%D0%A1%D0%B0%D0%B9%D1%80%D0%B0+%2B+%D1%81%D0%BE%D0%BB%D1%8C", "", session, "", 200)
+	if body := byName.Body.String(); !strings.Contains(body, `"similar":true`) || !strings.Contains(body, "Сайра") || strings.Contains(body, "Неполная карточка") {
+		t.Fatalf("name search should show complete cards only: %s", body)
+	}
+	request("GET", "/api/products/search?q=a", "", session, "", 400)
+	request("GET", "/api/products/search?q=nutella", "", "", "", 401)
+	labelUser := request("POST", "/api/register", strings.Replace(credentials, "a@example", "d@example", 1), "", origin, 200).Result().Cookies()[0]
+	request("POST", "/api/label", `{"name":"Товар","image":"invalid"}`, labelUser.Value, origin, 400)
+	label := request("POST", "/api/label", `{"name":"Товар","image":"data:image/jpeg;base64,/9j/4AAQ"}`, labelUser.Value, origin, 200)
+	if body := label.Body.String(); !strings.Contains(body, `"unit":"мл"`) || !strings.Contains(body, `"kcal":40`) || !strings.Contains(body, `"receipt"`) {
+		t.Fatalf("label did not convert kJ to kcal: %s", body)
+	}
+	request("POST", "/api/label", `{"name":"Нечитаемая","image":"data:image/jpeg;base64,/9j/4AAQ"}`, labelUser.Value, origin, 422)
+
 	request("POST", "/api/logout", "", session, origin, 204)
 	request("GET", dayURL, "", session, "", 401)
 	request("POST", "/api/login", credentials, "", origin, 200)

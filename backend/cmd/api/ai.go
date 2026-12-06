@@ -130,7 +130,7 @@ func (a *app) askAI(ctx context.Context, user account, kind, prompt string, part
 		"reasoning":         map[string]string{"effort": "none"},
 		"max_output_tokens": 400,
 	}
-	if kind == "meal" {
+	if kind == "meal" && prompt != labelPrompt {
 		payload["max_output_tokens"] = 2100
 	}
 	if search {
@@ -212,6 +212,18 @@ func aiError(w http.ResponseWriter, err error) {
 
 var fencedJSON = regexp.MustCompile("(?s)^\x60{3}(?:json)?\\s*(.*?)\\s*\x60{3}$")
 
+func aiPhotoPart(input string) (aiPart, bool) {
+	encoded, ok := strings.CutPrefix(input, "data:image/jpeg;base64,")
+	if !ok || len(encoded) > base64.StdEncoding.EncodedLen(1200000) {
+		return aiPart{}, false
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(data) > 1200000 || http.DetectContentType(data) != "image/jpeg" {
+		return aiPart{}, false
+	}
+	return aiPart{Type: "input_image", ImageURL: input, Detail: "high"}, true
+}
+
 func (a *app) estimate(w http.ResponseWriter, r *http.Request, user account) {
 	var input struct {
 		Description string `json:"description"`
@@ -241,15 +253,14 @@ func (a *app) estimate(w http.ResponseWriter, r *http.Request, user account) {
 	}
 	parts := []aiPart{{Type: "input_text", Text: task + " Данные пользователя: " + input.Description}}
 	if input.Image != "" {
-		encoded, ok := strings.CutPrefix(input.Image, "data:image/jpeg;base64,")
-		image, err := base64.StdEncoding.DecodeString(encoded)
-		if !ok || err != nil || len(image) > 1200000 || http.DetectContentType(image) != "image/jpeg" {
+		photo, ok := aiPhotoPart(input.Image)
+		if !ok {
 			fail(w, 400, "Выберите фото JPEG размером до 1,2 МБ после сжатия.")
 			return
 		}
-		detail := "high"
-		parts = append(parts, aiPart{Type: "input_image", ImageURL: input.Image, Detail: detail})
+		parts = append(parts, photo)
 	}
+
 	if input.Search {
 		parts[0].Text += "\nЕсли удалось узнать бренд и продукт, найди его КБЖУ в интернете."
 	}

@@ -37,6 +37,7 @@ nano .env
 | `PUBLIC_ORIGIN` | `https://food.example.com`, с вашим доменом |
 | `REGISTRATION_CODE` | Согласованный код приглашения в UTF-8 |
 | `DEEPSEEK_API_KEY` | Ваш ключ DeepSeek API |
+| `PEREK_API_KEY` | Серверный ключ perek.us для поиска по штрихкоду и названию |
 | `AI_REQUESTS_PER_USER_DAY` | Суточный лимит аккаунта, по умолчанию 12 |
 | `AI_REQUESTS_GLOBAL_DAY` | Суточный лимит приложения, по умолчанию 40 |
 

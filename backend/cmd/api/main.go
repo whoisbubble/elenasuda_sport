@@ -34,6 +34,7 @@ type app struct {
 	authInFlight           atomic.Int32
 	db                     *pgxpool.Pool
 	origin, invite, apiKey string
+	perekKey               string
 	aiPerUser, aiGlobal    int
 	peakOnly               bool
 	authMu                 sync.Mutex
@@ -103,7 +104,7 @@ func run() error {
 		return fmt.Errorf("migrate postgres: %w", err)
 	}
 
-	api := &app{db: db, commentZone: commentZone, provider: newProviderClient(), origin: origin, invite: os.Getenv("REGISTRATION_CODE"), apiKey: os.Getenv("DEEPSEEK_API_KEY"), aiPerUser: userLimit, aiGlobal: globalLimit, peakOnly: os.Getenv("DEEPSEEK_PEAK_ONLY") == "true"}
+	api := &app{db: db, commentZone: commentZone, provider: newProviderClient(), origin: origin, invite: os.Getenv("REGISTRATION_CODE"), apiKey: os.Getenv("DEEPSEEK_API_KEY"), perekKey: strings.TrimSpace(os.Getenv("PEREK_API_KEY")), aiPerUser: userLimit, aiGlobal: globalLimit, peakOnly: os.Getenv("DEEPSEEK_PEAK_ONLY") == "true"}
 	server := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: api.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 65 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	signals, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -219,6 +220,8 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("PUT /api/recipes/{id}", a.session(a.saveRecipe))
 	mux.HandleFunc("DELETE /api/recipes/{id}", a.session(a.deleteRecipe))
 	mux.HandleFunc("GET /api/products/{code}", a.session(a.product))
+	mux.HandleFunc("GET /api/products/search", a.session(a.searchProducts))
+	mux.HandleFunc("POST /api/label", a.session(a.readLabel))
 	mux.HandleFunc("POST /api/estimate", a.session(a.estimate))
 	mux.HandleFunc("GET /api/week", a.session(a.week))
 	mux.HandleFunc("POST /api/week", a.session(a.analyzeWeek))

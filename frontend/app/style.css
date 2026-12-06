@@ -394,3 +394,10 @@ body:has(.editor[open]) { overflow: hidden; }
 .estimate-breakdown { margin-top: .55rem; }
 .estimate-breakdown li { display: grid; padding: .45rem .15rem; overflow-wrap: anywhere; }
 .estimate-breakdown li span { font-size: .79rem; color: var(--muted); }
+
+.catalog-fallback { border-top: 1px solid var(--line); margin-top: .55rem; padding-top: .25rem; }
+.catalog-matches { list-style: none; margin: .4rem 0; padding: 0; }
+.catalog-matches li { display: grid; background: var(--paper); border: 1px solid var(--line); border-radius: .55rem; margin-block: .35rem; padding: 0 .45rem .2rem; }
+.catalog-matches a { justify-self: start; padding: .3rem .1rem; }
+.catalog-label { margin-top: .55rem; }
+.catalog-label .upload { margin-top: .45rem; }

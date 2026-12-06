@@ -38,6 +38,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleField = useRef<HTMLInputElement>(null);
+  const descriptionField = useRef<HTMLTextAreaElement>(null);
   const [initialValues] = useState(() => fields(entry.meal ?? entry.preset));
   const [values, setValues] = useState(initialValues);
   const [kind, setKind] = useState<Kind>(entry.meal?.kind ?? entry.kind ?? "breakfast");
@@ -55,7 +56,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
   const [receipt, setReceipt] = useState<Receipt>();
   const [items, setItems] = useState<EstimateItem[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
-  const [productNote, setProductNote] = useState<{ text: string; source: Source }>();
+  const [productNote, setProductNote] = useState<{ text: string; source?: Source }>();
   const [confirm, setConfirm] = useState(false);
   const endpoint = entry.planned ? "plan" : "meals";
 
@@ -177,12 +178,15 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
       {!entry.meal && !entry.preset && <RecentMeals disabled={!!pending} onUse={(portion) => {
         setValues(fields(portion)); setProductNote(undefined); clearEstimate();
       }} />}
-      {!entry.preset && <ProductScanner disabled={!!pending} onBusy={(busy) => setPending(busy ? "scan" : null)} onApply={(portion, text, source) => {
+      {!entry.preset && <ProductScanner ai={ai} disabled={!!pending} onDescribe={(name) => {
+        if (name) setDescription((current) => current.trim() ? current : name);
+        descriptionField.current?.focus();
+      }} onBusy={(busy) => setPending(busy ? "scan" : null)} onApply={(portion, text, source) => {
         setValues(fields(portion)); setProductNote({ text, source }); clearEstimate();
       }} />}
       {ai && <fieldset className="estimate-box" disabled={!!pending}>
         <legend><ScanLine size={17} aria-hidden="true" /> Оценка DeepSeek</legend>
-        <label>Описание порции<textarea name="description" rows={2} maxLength={400} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Например, 3 варёных яйца или 200 г йогурта с названием бренда…" /></label>
+        <label>Описание порции<textarea ref={descriptionField} name="description" rows={2} maxLength={400} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Например, 3 варёных яйца или 200 г йогурта с названием бренда…" /></label>
         <label className="upload">
           <Camera size={19} aria-hidden="true" />
           <span>{image ? "Заменить фото" : "Добавить фото"}</span>
@@ -212,7 +216,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
       </fieldset>}
       <fieldset disabled={!!pending}>
         <legend>{entry.planned ? "Данные для плана" : "Данные для дневника"}</legend>
-        {productNote && <p className="field-note" role="status">{productNote.text} <a href={productNote.source.url} target="_blank" rel="noreferrer">{productNote.source.title}</a></p>}
+        {productNote && <p className="field-note" role="status">{productNote.text} {productNote.source && <a href={productNote.source.url} target="_blank" rel="noreferrer">{productNote.source.title}</a>}</p>}
         <label>Название<input name="meal" ref={titleField} value={values.name} onChange={(event) => setValues({ ...values, name: event.target.value })} maxLength={160} required /></label>
         <label>Вес, г <span className="optional">(если известен)</span><input name="grams" type="number" inputMode="decimal" min={0} max={10000} step="0.1" value={values.grams} onChange={(event) => setValues({ ...values, grams: event.target.value })} /></label>
         <div className="numeric-fields">

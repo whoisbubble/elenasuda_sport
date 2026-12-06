@@ -1,4 +1,4 @@
-export async function preparePhoto(file: File, kind: "meal" | "avatar"): Promise<string> {
+export async function preparePhoto(file: File, kind: "meal" | "avatar" | "label"): Promise<string> {
   if (file.size > 20_000_000) throw new Error("Выберите фото размером до 20 МБ.");
   const url = URL.createObjectURL(file);
   try {
@@ -7,7 +7,8 @@ export async function preparePhoto(file: File, kind: "meal" | "avatar"): Promise
     await image.decode().catch(() => { throw new Error("Выберите фото JPEG, PNG или WebP."); });
     const avatar = kind === "avatar";
     const crop = Math.min(image.naturalWidth, image.naturalHeight);
-    const ratio = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight));
+    const edge = kind === "label" ? 1600 : 1200;
+    const ratio = Math.min(1, edge / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement("canvas");
     canvas.width = avatar ? 192 : Math.max(1, Math.round(image.naturalWidth * ratio));
     canvas.height = avatar ? 192 : Math.max(1, Math.round(image.naturalHeight * ratio));
@@ -23,7 +24,8 @@ export async function preparePhoto(file: File, kind: "meal" | "avatar"): Promise
     } else {
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
     }
-    return canvas.toDataURL("image/jpeg", 0.8);
+    const jpeg = canvas.toDataURL("image/jpeg", 0.8);
+    return kind === "label" && jpeg.length > 1_600_023 ? canvas.toDataURL("image/jpeg", 0.62) : jpeg;
   } finally {
     URL.revokeObjectURL(url);
   }
