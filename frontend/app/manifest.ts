@@ -14,6 +14,7 @@ export default function manifest(): MetadataRoute.Manifest {
     theme_color: "#f8efdc",
     icons: [
       { src: "/icons/calendar-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/icons/calendar-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
       { src: "/icons/calendar-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
   };
