@@ -3,11 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 )
+
+var errUnknownProduct = errors.New("product not found")
 
 func validGTIN(code string) bool {
 	switch len(code) {
@@ -29,6 +33,64 @@ func validGTIN(code string) bool {
 	return sum > 0 && sum%10 == 0
 }
 
+func productCodes(code string) []string {
+	padded := strings.Repeat("0", 14-len(code)) + code
+	codes := []string{code}
+	for _, length := range []int{13, 12, 8} {
+		candidate := padded[14-length:]
+		if candidate != code && strings.Trim(padded[:14-length], "0") == "" && validGTIN(candidate) {
+			codes = append(codes, candidate)
+		}
+	}
+	return codes
+}
+
+type catalogProduct struct {
+	Name      string `json:"product_name"`
+	LocalName string `json:"product_name_ru"`
+	Brands    string `json:"brands"`
+	Unit      string `json:"product_quantity_unit"`
+	Basis     string `json:"nutrition_data_per"`
+	Values    struct {
+		Kcal    *float64 `json:"energy-kcal_100g"`
+		KJ      *float64 `json:"energy-kj_100g"`
+		Protein *float64 `json:"proteins_100g"`
+		Fat     *float64 `json:"fat_100g"`
+		Carbs   *float64 `json:"carbohydrates_100g"`
+	} `json:"nutriments"`
+}
+
+func (a *app) lookupCatalog(ctx context.Context, code string) (catalogProduct, error) {
+	var result struct {
+		Status  int            `json:"status"`
+		Product catalogProduct `json:"product"`
+	}
+	address := "https://world.openfoodfacts.org/api/v2/product/" + code + ".json?fields=product_name,product_name_ru,brands,nutriments,nutrition_data_per,product_quantity_unit"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return result.Product, err
+	}
+	req.Header.Set("User-Agent", "Portsiya/1.0 (https://github.com/whoisbubble/elenasuda_sport)")
+	response, err := a.provider.Do(req)
+	if err != nil {
+		return result.Product, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusNotFound {
+		return result.Product, errUnknownProduct
+	}
+	if response.StatusCode != http.StatusOK {
+		return result.Product, fmt.Errorf("Open Food Facts returned HTTP %d", response.StatusCode)
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 512<<10)).Decode(&result); err != nil {
+		return result.Product, err
+	}
+	if result.Status != 1 {
+		return result.Product, errUnknownProduct
+	}
+	return result.Product, nil
+}
+
 func (a *app) product(w http.ResponseWriter, r *http.Request, _ account) {
 	code := r.PathValue("code")
 	if !validGTIN(code) {
@@ -37,45 +99,24 @@ func (a *app) product(w http.ResponseWriter, r *http.Request, _ account) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	address := "https://world.openfoodfacts.org/api/v2/product/" + code + ".json?fields=product_name,product_name_ru,brands,nutriments,nutrition_data_per,product_quantity_unit"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		unexpected(w, err)
+
+	var p catalogProduct
+	var err error
+	for _, candidate := range productCodes(code) {
+		p, err = a.lookupCatalog(ctx, candidate)
+		if !errors.Is(err, errUnknownProduct) {
+			code = candidate
+			break
+		}
+	}
+	switch {
+	case errors.Is(err, errUnknownProduct):
+		fail(w, 404, "Код считан, но товара нет в Open Food Facts. Добавьте фото таблицы КБЖУ или введите цифры вручную.")
+		return
+	case err != nil:
+		fail(w, 502, "Open Food Facts сейчас не ответил. Попробуйте позже или используйте этикетку.")
 		return
 	}
-	req.Header.Set("User-Agent", "Portsiya/1.0 (https://github.com/whoisbubble/elenasuda_sport)")
-	response, err := a.provider.Do(req)
-	if err != nil {
-		fail(w, 502, "Open Food Facts не ответил. Попробуйте ещё раз или сфотографируйте этикетку для DeepSeek.")
-		return
-	}
-	defer response.Body.Close()
-	if response.StatusCode == http.StatusNotFound {
-		fail(w, 404, "Продукта нет в Open Food Facts. Сфотографируйте таблицу КБЖУ или введите значения вручную.")
-		return
-	}
-	var result struct {
-		Status  int `json:"status"`
-		Product struct {
-			Name      string `json:"product_name"`
-			LocalName string `json:"product_name_ru"`
-			Brands    string `json:"brands"`
-			Unit      string `json:"product_quantity_unit"`
-			Basis     string `json:"nutrition_data_per"`
-			Values    struct {
-				Kcal    *float64 `json:"energy-kcal_100g"`
-				KJ      *float64 `json:"energy-kj_100g"`
-				Protein *float64 `json:"proteins_100g"`
-				Fat     *float64 `json:"fat_100g"`
-				Carbs   *float64 `json:"carbohydrates_100g"`
-			} `json:"nutriments"`
-		} `json:"product"`
-	}
-	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 512<<10)).Decode(&result) != nil {
-		fail(w, 502, "Не удалось получить данные из Open Food Facts. Попробуйте ещё раз.")
-		return
-	}
-	p := result.Product
 	name := strings.TrimSpace(p.LocalName)
 	if name == "" {
 		name = strings.TrimSpace(p.Name)
@@ -85,9 +126,9 @@ func (a *app) product(w http.ResponseWriter, r *http.Request, _ account) {
 		converted := *p.Values.KJ / 4.184
 		kcal = &converted
 	}
-	if result.Status != 1 || name == "" || kcal == nil || protein == nil || fat == nil || carbs == nil ||
-		*kcal < 0 || *kcal > 1000 || *protein < 0 || *protein > 100 || *fat < 0 || *fat > 100 || *carbs < 0 || *carbs > 100 {
-		fail(w, 422, "В базе нет полных данных КБЖУ. Сверьтесь с этикеткой или введите значения вручную.")
+	if name == "" || kcal == nil || protein == nil || fat == nil || carbs == nil ||
+		*kcal < 0 || *kcal > 1000 || min(*protein, *fat, *carbs) < 0 || max(*protein, *fat, *carbs) > 100 {
+		fail(w, 422, "Товар найден, но КБЖУ в базе неполные. Сверьте данные с этикеткой.")
 		return
 	}
 	unit := "г"
@@ -98,6 +139,11 @@ func (a *app) product(w http.ResponseWriter, r *http.Request, _ account) {
 	if strings.EqualFold(p.Basis, "100ml") {
 		unit = "мл"
 	}
-	send(w, 200, map[string]any{"name": name, "brand": p.Brands, "kcal": *kcal, "protein": *protein,
-		"fat": *fat, "carbs": *carbs, "unit": unit, "url": "https://world.openfoodfacts.org/product/" + code})
+	macrosEnergy := 4*(*protein+*carbs) + 9*(*fat)
+	if (unit == "г" && *protein+*fat+*carbs > 105) || (*kcal == 0 && macrosEnergy >= 20) {
+		fail(w, 422, "Данные КБЖУ в карточке противоречат друг другу. Используйте этикетку на упаковке.")
+		return
+	}
+	send(w, 200, map[string]any{"name": name, "brand": p.Brands, "kcal": *kcal, "protein": *protein, "fat": *fat, "carbs": *carbs,
+		"unit": unit, "url": "https://world.openfoodfacts.org/product/" + code})
 }

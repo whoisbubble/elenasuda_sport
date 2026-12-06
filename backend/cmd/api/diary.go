@@ -101,6 +101,35 @@ func (a *app) meals(w http.ResponseWriter, r *http.Request, user account) {
 	send(w, 200, result)
 }
 
+func (a *app) recentMeals(w http.ResponseWriter, r *http.Request, user account) {
+	rows, err := a.db.Query(r.Context(), `
+  WITH recent AS (
+   SELECT id,eaten_at,name,grams,kcal,protein,fat,carbs FROM meals
+   WHERE account_id=$1 ORDER BY eaten_at DESC,id DESC LIMIT 100
+  ), unique_names AS (
+   SELECT DISTINCT ON (lower(name)) * FROM recent ORDER BY lower(name),eaten_at DESC,id DESC
+  )
+  SELECT name,grams,kcal,protein,fat,carbs FROM unique_names ORDER BY eaten_at DESC,id DESC LIMIT 8
+ `, user.ID)
+	if err != nil {
+		unexpected(w, err)
+		return
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (portion, error) {
+		var p portion
+		err := row.Scan(&p.Name, &p.Grams, &p.Kcal, &p.Protein, &p.Fat, &p.Carbs)
+		return p, err
+	})
+	if err != nil {
+		unexpected(w, err)
+		return
+	}
+	if items == nil {
+		items = []portion{}
+	}
+	send(w, 200, items)
+}
+
 func (a *app) saveMeal(w http.ResponseWriter, r *http.Request, user account) {
 	var m meal
 	if !decode(w, r, 4096, &m) {

@@ -93,8 +93,14 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 	calls := 0
 	provider := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == "world.openfoodfacts.org" {
-			if r.URL.Path != "/api/v2/product/3017620422003.json" || r.Header.Get("Authorization") != "" {
-				return nil, fmt.Errorf("unexpected product lookup")
+			if r.Header.Get("Authorization") != "" {
+				return nil, fmt.Errorf("private key sent to product catalog")
+			}
+			if r.URL.Path == "/api/v2/product/036000291452.json" {
+				return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+			}
+			if r.URL.Path != "/api/v2/product/3017620422003.json" && r.URL.Path != "/api/v2/product/0036000291452.json" {
+				return nil, fmt.Errorf("unexpected product lookup: %s", r.URL.Path)
 			}
 			payload := `{"status":1,"product":{"product_name":"Nutella","product_quantity_unit":"g","nutriments":{"energy-kcal_100g":539,"proteins_100g":6.3,"fat_100g":30.9,"carbohydrates_100g":57.5,"carbohydrates_unit":"g"}}}`
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(payload))}, nil
@@ -124,7 +130,7 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 			if len(parts) != 2 || parts[1].Type != "input_image" || parts[1].Detail != "high" || len(request.Tools) != 1 || request.Tools[0]["type"] != "deepseek_web_search" {
 				return nil, fmt.Errorf("photo and permitted search were not passed to provider")
 			}
-			reply = `{"name":"Яйца","grams":150,"kcal":220,"protein":18.5,"fat":15,"carbs":1,"note":"Проверьте вес."}`
+			reply = `{"status":"ok","name":"Яйца","items":[{"name":"Яйца","basis":"100g","quantity":150,"energy":146.667,"energyUnit":"kcal","protein":12.333,"fat":10,"carbs":0.667,"source":"reference"}],"note":"Проверьте вес."}`
 		} else if request.Instructions == coachPrompt {
 			data := request.Input[0].Content[0].Text
 			if !strings.Contains(data, "2800 ккал") || strings.Contains(data, "78 кг") || strings.Contains(data, "180 см") ||
@@ -189,13 +195,23 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 	if err := json.Unmarshal(body, &meals); err != nil || len(meals) != 1 || meals[0].Protein != 18.5 {
 		t.Fatalf("unexpected day data %s (%v)", body, err)
 	}
+	if got := request("GET", "/api/meals/recent", "", session, "", 200).Body.String(); !strings.Contains(got, "Яйца") {
+		t.Fatalf("missing own recent meal: %s", got)
+	}
+	if got := strings.TrimSpace(request("GET", "/api/meals/recent", "", second.Value, "", 200).Body.String()); got != "[]" {
+		t.Fatal("recent meals exposed to another account")
+	}
+
 	stats := request("GET", weekURL, "", session, "", 200)
 	if !strings.Contains(stats.Body.String(), `"kcal":220`) {
 		t.Fatalf("no week total: %s", stats.Body)
 	}
 
 	estimate := `{"description":"Яйца, 3 шт.","image":"data:image/jpeg;base64,/9j/4AAQ","search":true}`
-	request("POST", "/api/estimate", estimate, session, origin, 200)
+	estimation := request("POST", "/api/estimate", estimate, session, origin, 200)
+	if !strings.Contains(estimation.Body.String(), `"kcal":220`) || !strings.Contains(estimation.Body.String(), `"protein":18.5`) {
+		t.Fatalf("estimate not calculated: %s", estimation.Body)
+	}
 	request("POST", weekURL, "", session, origin, 200)
 	request("POST", weekURL, "", session, origin, 200)
 	if calls != 2 {
@@ -365,6 +381,9 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 		product := request("GET", "/api/products/3017620422003", "", session, "", 200)
 		if !strings.Contains(product.Body.String(), `"kcal":539`) || !strings.Contains(product.Body.String(), `"carbs":57.5`) {
 			t.Fatalf("incorrect nutrition from product database: %s", product.Body)
+		}
+		if got := request("GET", "/api/products/036000291452", "", session, "", 200).Body.String(); !strings.Contains(got, "0036000291452") {
+			t.Fatalf("UPC-A was not matched to its padded equivalent: %s", got)
 		}
 		request("GET", "/api/products/3017620422004", "", session, "", 400)
 		request("GET", "/api/products/3017620422003", "", "", "", 401)

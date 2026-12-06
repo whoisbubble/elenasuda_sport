@@ -378,3 +378,19 @@ body:has(.editor[open]) { overflow: hidden; }
 .macro-over .fat strong { color: var(--coral); }
 .macro-over .carbs strong { color: var(--sky); }
 .macro-over span { color: #fff; font-size: .81rem; font-variant-numeric: tabular-nums; }
+
+.barcode-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.barcode-actions .upload { margin: 0; }
+.barcode-preview { position: relative; overflow: hidden; background: var(--night); border-radius: .65rem; }
+.barcode-preview video { width: 100%; max-height: 270px; display: block; object-fit: cover; }
+.barcode-guide { position: absolute; inset: 25% 7%; border: 2px solid var(--lime); border-radius: .55rem; pointer-events: none; }
+.live-barcode .barcode-actions { margin-top: .45rem; }
+.recent-meals, .estimate-breakdown { background: var(--paper); border: 1px solid var(--line); border-radius: .65rem; padding: 0 .65rem; }
+.recent-meals summary, .estimate-breakdown summary { min-height: 44px; padding-block: .58rem; cursor: pointer; font-weight: 800; color: var(--violet-dark); }
+.recent-meals summary svg { vertical-align: text-bottom; margin-inline: .18rem; }
+.recent-meals ul, .estimate-breakdown ul { list-style: none; padding: 0; margin: 0 0 .5rem; }
+.recent-meals li, .estimate-breakdown li { border-top: 1px solid var(--line); }
+.recent-meals p { margin-bottom: .6rem; }
+.estimate-breakdown { margin-top: .55rem; }
+.estimate-breakdown li { display: grid; padding: .45rem .15rem; overflow-wrap: anywhere; }
+.estimate-breakdown li span { font-size: .79rem; color: var(--muted); }

@@ -28,7 +28,11 @@ export type Portion = Nutrition & { name: string; grams: number };
 export type Meal = Portion & { id: number; kind: Kind; eatenAt: string };
 export type Receipt = { input: number; cached: number; output: number; usd: number };
 export type Source = { url: string; title: string };
-export type Estimate = Portion & { note: string; receipt: Receipt; sources: Source[] };
+export type EstimateItem = Nutrition & {
+  name: string; basis: "100g" | "100ml" | "serving"; quantity: number;
+  source: "label" | "manufacturer" | "reference" | "visual";
+};
+export type Estimate = Portion & { items: EstimateItem[]; note: string; receipt: Receipt; sources: Source[] };
 export type Day = Nutrition & { date: string; count: number };
 export type Insight = { advice: string; receipt: Receipt };
 export type Week = { days: Day[]; insight: Insight | null; hasActivity: boolean };

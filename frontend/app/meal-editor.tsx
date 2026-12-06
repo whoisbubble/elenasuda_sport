@@ -3,8 +3,10 @@
 import { Camera, Check, Plus, ScanLine, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { preparePhoto } from "./photo";
+import { EstimateBreakdown } from "./estimate-breakdown";
 import { ProductScanner } from "./product-scanner";
-import { api, dateKey, dollars, kinds, macros, message, RequestError, type Estimate, type Kind, type Meal, type Portion, type Receipt, type Source } from "./model";
+import { RecentMeals } from "./recent-meals";
+import { api, dateKey, dollars, kinds, macros, message, RequestError, type Estimate, type EstimateItem, type Kind, type Meal, type Portion, type Receipt, type Source } from "./model";
 
 export type Editor = { meal?: Meal; kind?: Kind; preset?: Partial<Portion>; planned?: boolean };
 
@@ -51,6 +53,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [receipt, setReceipt] = useState<Receipt>();
+  const [items, setItems] = useState<EstimateItem[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
   const [productNote, setProductNote] = useState<{ text: string; source: Source }>();
   const [confirm, setConfirm] = useState(false);
@@ -94,18 +97,20 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
     } finally { setPending(null); }
   }
 
+  function clearEstimate() {
+    setEstimateError(""); setReceipt(undefined); setNote(""); setSources([]); setItems([]);
+  }
+
   async function estimate() {
     setPending("estimate");
-    setEstimateError("");
-    setReceipt(undefined);
-    setNote("");
-    setSources([]);
+    clearEstimate();
     try {
       const result = await api<Estimate>("estimate", { method: "POST", body: { description, image, search } });
       setValues(fields(result));
       setProductNote(undefined);
       setReceipt(result.receipt);
       setNote(result.note);
+      setItems(result.items ?? []);
       setSources(result.sources);
       if (window.matchMedia("(pointer: fine)").matches) titleField.current?.focus();
     } catch (error) {
@@ -169,8 +174,11 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
           <label>Время<input name="time" type="time" value={time} required onChange={(event) => setTime(event.target.value)} /></label>
         </div>
       </fieldset>
+      {!entry.meal && !entry.preset && <RecentMeals disabled={!!pending} onUse={(portion) => {
+        setValues(fields(portion)); setProductNote(undefined); clearEstimate();
+      }} />}
       {!entry.preset && <ProductScanner disabled={!!pending} onBusy={(busy) => setPending(busy ? "scan" : null)} onApply={(portion, text, source) => {
-        setValues(fields(portion)); setProductNote({ text, source }); setReceipt(undefined); setNote(""); setSources([]); setEstimateError("");
+        setValues(fields(portion)); setProductNote({ text, source }); clearEstimate();
       }} />}
       {ai && <fieldset className="estimate-box" disabled={!!pending}>
         <legend><ScanLine size={17} aria-hidden="true" /> Оценка DeepSeek</legend>
@@ -197,6 +205,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
           {note && <p>{note}</p>}
           {receipt && <p>{dollars.format(receipt.usd)} · {receipt.input + receipt.output} токенов</p>}
         </div>}
+        <EstimateBreakdown items={items} />
         {sources.length > 0 && <ul className="sources">
           {sources.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title || new URL(source.url).hostname}</a></li>)}
         </ul>}

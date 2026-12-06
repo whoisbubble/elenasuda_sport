@@ -2,7 +2,8 @@
 
 import { ExternalLink, Plus } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { api, macros, message, number, type Estimate, type Nutrition, type Portion } from "./model";
+import { EstimateBreakdown } from "./estimate-breakdown";
+import { api, macros, message, number, type Estimate, type EstimateItem, type Nutrition, type Portion } from "./model";
 
 type Recipe = Portion & { id: number; ingredients: string; method: string; source: string; servings: number; hasNutrition: boolean };
 const labels = { kcal: "Калории, ккал", protein: "Белки, г", fat: "Жиры, г", carbs: "Углеводы, г" };
@@ -88,15 +89,17 @@ function RecipeForm({ recipe, ai, onClose, onSave, onRemove }: {
   const [busy, setBusy] = useState<"save" | "estimate" | "delete">();
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [items, setItems] = useState<EstimateItem[]>([]);
   const hasNutrition = keys.some((key) => values[key] !== "");
 
   async function estimate() {
-    setBusy("estimate"); setError(""); setNote("");
+    setBusy("estimate"); setError(""); setNote(""); setItems([]);
     try {
       const description = `${name}\n${ingredients}${grams ? `\nВес всего готового блюда ${grams} г.` : ""}`;
       const result = await api<Estimate>("estimate", { method: "POST", body: { description, recipe: true } });
       setValues({ kcal: String(result.kcal), protein: String(result.protein), fat: String(result.fat), carbs: String(result.carbs) });
       setNote(result.note);
+      setItems(result.items ?? []);
     } catch (error) { setError(message(error)); }
     finally { setBusy(undefined); }
   }
@@ -142,6 +145,7 @@ function RecipeForm({ recipe, ai, onClose, onSave, onRemove }: {
       </label>)}</div>
       {ai && <button className="secondary" type="button" disabled={!ingredients.trim()} onClick={estimate}>{busy === "estimate" ? "Считаем КБЖУ…" : "Оценить по ингредиентам в DeepSeek"}</button>}
       {note && <p className="field-note" role="status">{note}</p>}
+      <EstimateBreakdown items={items} />
     </fieldset>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="editor-actions">

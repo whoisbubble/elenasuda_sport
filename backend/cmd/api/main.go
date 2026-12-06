@@ -205,6 +205,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("PUT /api/activity/{id}", a.session(a.saveActivity))
 	mux.HandleFunc("DELETE /api/activity/{id}", a.session(a.deleteActivity))
 	mux.HandleFunc("GET /api/meals", a.session(a.meals))
+	mux.HandleFunc("GET /api/meals/recent", a.session(a.recentMeals))
 	mux.HandleFunc("POST /api/meals", a.session(a.saveMeal))
 	mux.HandleFunc("PUT /api/meals/{id}", a.session(a.saveMeal))
 	mux.HandleFunc("DELETE /api/meals/{id}", a.session(a.deleteMeal))
