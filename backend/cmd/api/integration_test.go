@@ -92,6 +92,13 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 
 	calls := 0
 	provider := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "world.openfoodfacts.org" {
+			if r.URL.Path != "/api/v2/product/3017620422003.json" || r.Header.Get("Authorization") != "" {
+				return nil, fmt.Errorf("unexpected product lookup")
+			}
+			payload := `{"status":1,"product":{"product_name":"Nutella","product_quantity_unit":"g","nutriments":{"energy-kcal_100g":539,"proteins_100g":6.3,"fat_100g":30.9,"carbohydrates_100g":57.5,"carbohydrates_unit":"g"}}}`
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(payload))}, nil
+		}
 		calls++
 		if r.URL.String() != "https://api.deepseek.com/responses" || r.Header.Get("Authorization") != "Bearer test-key" {
 			return nil, fmt.Errorf("unexpected provider request")
@@ -354,6 +361,42 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 		t.Fatal("changed meals should invalidate the insight")
 	}
 	request("DELETE", "/api/meals/1", "", session, origin, 204)
+	t.Run("recipes and planned meals", func(t *testing.T) {
+		product := request("GET", "/api/products/3017620422003", "", session, "", 200)
+		if !strings.Contains(product.Body.String(), `"kcal":539`) || !strings.Contains(product.Body.String(), `"carbs":57.5`) {
+			t.Fatalf("incorrect nutrition from product database: %s", product.Body)
+		}
+		request("GET", "/api/products/3017620422004", "", session, "", 400)
+		request("GET", "/api/products/3017620422003", "", "", "", 401)
+
+		recipe := `{"name":"Каша","ingredients":"100 г овсянки","method":"Сварить","source":"https://example.test/recipe","servings":2,"hasNutrition":true,"grams":400,"kcal":380,"protein":12,"fat":7,"carbs":65}`
+		request("POST", "/api/recipes", strings.Replace(recipe, "100 г овсянки", "", 1), session, origin, 400)
+		request("POST", "/api/recipes", recipe, session, origin, 201)
+		request("PUT", "/api/recipes/1", recipe, second.Value, origin, 404)
+		request("PUT", "/api/recipes/1", strings.Replace(recipe, "380", "390", 1), session, origin, 200)
+		if got := strings.TrimSpace(request("GET", "/api/recipes", "", second.Value, "", 200).Body.String()); got != "[]" {
+			t.Fatalf("one account can see another account's recipes: %s", got)
+		}
+
+		planned := `{"kind":"lunch","eatenAt":"2027-01-19T02:00:00Z","name":"Каша","grams":200,"kcal":195,"protein":6,"fat":3.5,"carbs":32.5}`
+		day := "?date=2027-01-19&tz=Asia%2FVladivostok"
+		request("POST", "/api/plan", planned, session, origin, 201)
+		request("PUT", "/api/plan/1", planned, session, origin, 200)
+		request("DELETE", "/api/recipes/1", "", session, origin, 204)
+		if got := request("GET", "/api/plan"+day, "", session, "", 200).Body.String(); !strings.Contains(got, `"kcal":195`) {
+			t.Fatalf("planned portion should survive recipe deletion: %s", got)
+		}
+		if got := strings.TrimSpace(request("GET", "/api/meals"+day, "", session, "", 200).Body.String()); got != "[]" {
+			t.Fatalf("planned meal was counted as eaten: %s", got)
+		}
+		request("POST", "/api/plan/1/eat", "", second.Value, origin, 404)
+		request("POST", "/api/plan/1/eat", "", session, origin, 201)
+		request("POST", "/api/plan/1/eat", "", session, origin, 404)
+		var result []meal
+		if err := json.Unmarshal(request("GET", "/api/meals"+day, "", session, "", 200).Body.Bytes(), &result); err != nil || len(result) != 1 || result[0].Kcal != 195 {
+			t.Fatalf("expected one transferred meal, got %+v (%v)", result, err)
+		}
+	})
 	request("POST", "/api/logout", "", session, origin, 204)
 	request("GET", dayURL, "", session, "", 401)
 	request("POST", "/api/login", credentials, "", origin, 200)

@@ -2,7 +2,6 @@
 
 import { Activity, Plus } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { Dictation, appendDictation } from "./dictation";
 import { api, message, query, type ActivityNote } from "./model";
 
 export function ActivityLog({ date }: { date: string }) {
@@ -84,7 +83,6 @@ export function ActivityLog({ date }: { date: string }) {
     {editing !== undefined && <form className="activity-form" onSubmit={save} autoComplete="off">
       <label>Что делал<textarea rows={2} name="activity" required maxLength={360} disabled={busy} value={body}
         onChange={(event) => setBody(event.target.value)} placeholder="Например, силовая тренировка на ноги…" /></label>
-      <Dictation disabled={busy} onText={(text) => setBody((current) => appendDictation(current, text, 360))} />
       <label>Длительность, мин <span className="optional">(по желанию)</span>
         <input type="number" inputMode="numeric" name="minutes" min={0} max={1440} disabled={busy} value={minutes} onChange={(event) => setMinutes(event.target.value)} />
       </label>

@@ -1,18 +1,21 @@
 "use client";
 
-import { BookOpen, ChartNoAxesColumn, ChevronLeft, ChevronRight, CirclePlus, Coffee, Cookie, Moon, Plus, Settings2, Sun, UsersRound } from "lucide-react";
+import { BookOpen, ChartNoAxesColumn, ChevronLeft, ChevronRight, CirclePlus, Coffee, Cookie, Moon, Plus, Settings2, Sun, UsersRound, Utensils } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
 import { ActivityLog } from "./activity";
 import { Brand } from "./auth";
 import { FoodTable } from "./food-table";
 import { MealEditor, type Editor } from "./meal-editor";
 import { Settings, Weekly } from "./panels";
+import { Recipes } from "./recipes";
+import { MealPlan } from "./meal-plan";
 import { api, dateKey, empty, kinds, localDate, macros, message, monday, number, query, readable, RequestError, shift, sum, timeFormat, weekday, type Kind, type Meal, type Nutrition, type User } from "./model";
 
 const icons = { breakfast: Coffee, lunch: Sun, dinner: Moon, snack: Cookie };
 const items = [
   { id: "diary", label: "Дневник", icon: BookOpen },
   { id: "week", label: "Неделя", icon: ChartNoAxesColumn },
+  { id: "recipes", label: "Рецепты", icon: Utensils },
   { id: "table", label: "Таблица", icon: UsersRound },
   { id: "settings", label: "Настройки", icon: Settings2 },
 ] as const;
@@ -36,7 +39,7 @@ export function Diary({ user }: { user: User }) {
       const current = window.location.hash.slice(1);
       const item = items.find(({ id }) => id === current);
       setPage(item?.id ?? "diary");
-      setNotice("");
+      if (item?.id !== "diary") setNotice("");
     }
     followHash();
     window.addEventListener("hashchange", followHash);
@@ -48,6 +51,7 @@ export function Diary({ user }: { user: User }) {
     setDate(nextDate);
     setNotice(text);
     setReload((value) => value + 1);
+    if (page === "recipes") window.location.hash = "diary";
   }
 
   return <>
@@ -70,8 +74,9 @@ export function Diary({ user }: { user: User }) {
     <main className="shell main" id="content" tabIndex={-1}>
       {notice && <p className="notice" role="status">{notice}</p>}
       {date === "" ? <p role="status">Открываем дневник…</p> :
-        page === "diary" ? <DayView date={date} today={today} goals={targets} reload={reload} onDate={setDate} onEditor={setEditor} /> :
+        page === "diary" ? <DayView date={date} today={today} goals={targets} reload={reload} onDate={setDate} onEditor={setEditor} onEaten={() => saved(date, "Блюдо перенесено в дневник.")} /> :
         page === "week" ? <Weekly initialDate={date} goals={targets} ai={user.ai} /> :
+        page === "recipes" ? <Recipes ai={user.ai} onPlan={(preset) => setEditor({ preset, planned: true })} /> :
         page === "table" ? <FoodTable initialDate={date} /> :
         <Settings user={{ ...user, goals: targets }} onGoals={setTargets} />}
     </main>
@@ -79,9 +84,10 @@ export function Diary({ user }: { user: User }) {
   </>;
 }
 
-function DayView({date, today, goals, reload, onDate, onEditor}: {
+function DayView({date, today, goals, reload, onDate, onEditor, onEaten}: {
   date: string; today: string; goals: Nutrition; reload: number;
   onDate: (date: string) => void; onEditor: (entry: Editor) => void;
+  onEaten: () => void;
 }) {
   const [data, setData] = useState<{ date: string; reload: number; meals: Meal[]; error: string }>();
   const [retry, setRetry] = useState(0);
@@ -150,6 +156,7 @@ function DayView({date, today, goals, reload, onDate, onEditor}: {
             </ul>}
           </section>;
         })}
+        <MealPlan key={date} date={date} reload={reload} onEditor={onEditor} onEaten={onEaten} />
         <ActivityLog key={date} date={date} />
       </section>
     </div>}

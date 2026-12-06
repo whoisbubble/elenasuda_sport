@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -10,6 +11,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 )
+
+func mealTable(r *http.Request) string {
+	if r.URL.Path == "/api/plan" || strings.HasPrefix(r.URL.Path, "/api/plan/") {
+		return "planned_meals"
+	}
+	return "meals"
+}
 
 type nutrition struct {
 	Kcal    int     `json:"kcal"`
@@ -71,7 +79,7 @@ func (a *app) meals(w http.ResponseWriter, r *http.Request, user account) {
 		return
 	}
 	rows, err := a.db.Query(r.Context(), `
-  SELECT id,kind,eaten_at,name,grams,kcal,protein,fat,carbs FROM meals
+  SELECT id,kind,eaten_at,name,grams,kcal,protein,fat,carbs FROM `+mealTable(r)+`
   WHERE account_id=$1 AND eaten_at >= $2 AND eaten_at < $3 ORDER BY eaten_at,id
  `, user.ID, date, date.AddDate(0, 0, 1))
 	if err != nil {
@@ -112,7 +120,7 @@ func (a *app) saveMeal(w http.ResponseWriter, r *http.Request, user account) {
 	args := []any{user.ID, m.Kind, m.EatenAt, m.Name, m.Grams, m.Kcal, m.Protein, m.Fat, m.Carbs}
 	if r.Method == http.MethodPost {
 		err := a.db.QueryRow(r.Context(), `
-   INSERT INTO meals(account_id,kind,eaten_at,name,grams,kcal,protein,fat,carbs)
+   INSERT INTO `+mealTable(r)+`(account_id,kind,eaten_at,name,grams,kcal,protein,fat,carbs)
    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id
   `, args...).Scan(&m.ID)
 		if err != nil {
@@ -127,7 +135,7 @@ func (a *app) saveMeal(w http.ResponseWriter, r *http.Request, user account) {
 		return
 	}
 	result, err := a.db.Exec(r.Context(), `
-  UPDATE meals SET kind=$2,eaten_at=$3,name=$4,grams=$5,kcal=$6,protein=$7,fat=$8,carbs=$9 WHERE account_id=$1 AND id=$10
+  UPDATE `+mealTable(r)+` SET kind=$2,eaten_at=$3,name=$4,grams=$5,kcal=$6,protein=$7,fat=$8,carbs=$9 WHERE account_id=$1 AND id=$10
  `, append(args, id)...)
 	if err != nil {
 		unexpected(w, err)
@@ -155,7 +163,7 @@ func (a *app) deleteMeal(w http.ResponseWriter, r *http.Request, user account) {
 	if !ok {
 		return
 	}
-	result, err := a.db.Exec(r.Context(), "DELETE FROM meals WHERE account_id=$1 AND id=$2", user.ID, id)
+	result, err := a.db.Exec(r.Context(), "DELETE FROM "+mealTable(r)+" WHERE account_id=$1 AND id=$2", user.ID, id)
 	if err != nil {
 		unexpected(w, err)
 		return
@@ -165,6 +173,31 @@ func (a *app) deleteMeal(w http.ResponseWriter, r *http.Request, user account) {
 		return
 	}
 	w.WriteHeader(204)
+}
+
+func (a *app) eatPlannedMeal(w http.ResponseWriter, r *http.Request, user account) {
+	id, ok := entryID(w, r)
+	if !ok {
+		return
+	}
+	var mealID int64
+	err := a.db.QueryRow(r.Context(), `
+  WITH moved AS (
+    DELETE FROM planned_meals WHERE account_id=$1 AND id=$2
+    RETURNING account_id,kind,eaten_at,name,grams,kcal,protein,fat,carbs
+  )
+  INSERT INTO meals(account_id,kind,eaten_at,name,grams,kcal,protein,fat,carbs)
+  SELECT account_id,kind,eaten_at,name,grams,kcal,protein,fat,carbs FROM moved RETURNING id
+ `, user.ID, id).Scan(&mealID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, 404, "Запланированное блюдо уже перенесено или удалено.")
+		return
+	}
+	if err != nil {
+		unexpected(w, err)
+		return
+	}
+	send(w, 201, map[string]int64{"id": mealID})
 }
 
 func (a *app) weekDays(r *http.Request, user account, start time.Time) ([]day, error) {

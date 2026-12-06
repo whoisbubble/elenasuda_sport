@@ -2,7 +2,6 @@
 
 import { ScanLine, Target } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { Dictation, appendDictation } from "./dictation";
 import { api, dollars, macros, message, number, type CoachState, type CoachingProfile, type Nutrition } from "./model";
 
 const aimOptions = { maintain: "Поддерживать вес", lose: "Плавно снижать вес", gain: "Плавно набирать вес", performance: "Поддерживать тренировки" };
@@ -93,7 +92,6 @@ export function CoachingSettings({ ai, onUse }: { ai: boolean; onUse: (goals: Nu
           <textarea name="routine" rows={2} maxLength={240} value={draft.routine} onChange={(event) => setDraft({...draft,routine:event.target.value})}
             placeholder="Например, зал по вторникам и прогулки после работы…" />
         </label>
-        <Dictation disabled={!!busy} onText={(text) => setDraft((current) => current && {...current,routine:appendDictation(current.routine,text,240)})} />
         <details className="measurements">
           <summary>Параметры для расчёта нормы</summary>
           <div className="numeric-fields">

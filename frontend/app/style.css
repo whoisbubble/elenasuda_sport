@@ -81,12 +81,12 @@ button:active:not(:disabled), .primary:active { filter: brightness(.92); }
 .brand { display: inline-flex; align-items: center; gap: .58rem; font-size: 1.22rem; font-weight: 800; letter-spacing: -.035em; }
 .brand-mark { display: inline-grid; place-items: center; width: 34px; height: 34px; background: var(--lime); color: var(--night); border-radius: 50%; }
 .site-nav {
-  position: fixed; z-index: 2; bottom: 0; inset-inline: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  position: fixed; z-index: 2; bottom: 0; inset-inline: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
   background: var(--paper); border-top: 1px solid var(--line); padding: .3rem .6rem max(.3rem, env(safe-area-inset-bottom));
 }
 .site-nav a {
   min-height: 50px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: .12rem;
-  padding: .25rem; color: var(--muted); text-decoration: none; font-size: .76rem; font-weight: 800; border-radius: .58rem;
+  padding: .25rem .1rem; color: var(--muted); text-decoration: none; font-size: .72rem; font-weight: 800; border-radius: .58rem;
 }
 .site-nav a[aria-current] { color: var(--violet-dark); background: var(--violet-quiet); }
 .site-nav a:hover { background: var(--violet-quiet); }
@@ -354,8 +354,15 @@ body:has(.editor[open]) { overflow: hidden; }
 .activity-entries .entry > span:first-child { text-align: left; white-space: pre-wrap; }
 .activity-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .activity-log > .notice, .coaching-settings > .notice, .coaching-settings > .error { margin-top: .6rem; }
-.dictation { margin: .35rem 0; }
-.dictation .secondary { min-height: 44px; }
+.recipe-layout, .recipe-card, .product-result { display: grid; gap: .75rem; }
+.recipe-card fieldset { display: grid; gap: .65rem; }
+.recipe-text { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: .6rem; }
+.inline-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+.inline-fields > label { flex: 1 1 10rem; min-width: 0; }
+.inline-fields > label + label { margin-top: 0; }
+.plan-items { display: grid; gap: .4rem; list-style: none; padding: 0; margin: 0; }
+.plan-items li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
+.plan-items .entry { flex: 1 1 13rem; min-width: 0; }
 .coaching-form .primary { justify-self: start; }
 .coaching-form .measurements { padding: .55rem .65rem; background: var(--canvas); border-radius: var(--small-radius); }
 .measurements summary { min-height: 44px; padding-block: .6rem; cursor: pointer; font-weight: 800; }
