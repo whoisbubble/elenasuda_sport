@@ -1,11 +1,11 @@
 "use client";
 
-import { ArrowRight, Utensils } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { api, message } from "./model";
 
 export function Brand() {
-  return <div className="brand"><span className="brand-mark"><Utensils size={18} aria-hidden="true" /></span>Порция</div>;
+  return <div className="brand"><span className="brand-mark" aria-hidden="true" />Как жизнь?</div>;
 }
 
 export function Auth() {

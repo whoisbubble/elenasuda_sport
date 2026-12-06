@@ -1,5 +1,7 @@
 "use client";
 
+import { Notifications } from "./notifications";
+
 import { ChevronLeft, ChevronRight, LogOut, ScanLine } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { ProfileSettings } from "./profile";
@@ -146,7 +148,8 @@ export function Settings({ user, onGoals }: { user: User; onGoals: (goals: Nutri
   }
 
   return <>
-    <div className="page-heading"><h1>Настройки</h1></div>
+    <div className="page-heading"><h1>Профиль</h1></div>
+    <Notifications />
     <div className="settings-layout">
       <div className="weekly-aside">
         <ProfileSettings />

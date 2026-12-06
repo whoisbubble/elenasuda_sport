@@ -66,7 +66,11 @@ jobs:
       - uses: actions/checkout@v6
       - run: docker compose -f compose.yaml -f compose.vps.yaml config --quiet
       - run: docker compose up -d --build --wait --wait-timeout 120
-      - run: curl --fail --retry 8 --retry-connrefused http://localhost:3000/api/health
+      - run: |
+          curl --fail --retry 8 --retry-connrefused http://localhost:3000/api/health
+          curl --fail --silent --show-error http://localhost:3000/manifest.webmanifest | jq -e '.display == "standalone"'
+          curl --fail --silent --show-error http://localhost:3000/sw.js -o /dev/null
+          curl --fail --silent --show-error http://localhost:3000/icons/calendar-192.png -o /dev/null
       - if: failure()
         run: docker compose logs --tail=80
       - if: always()

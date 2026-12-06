@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -461,6 +462,7 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 	}
 	request("POST", "/api/label", `{"name":"Нечитаемая","image":"data:image/jpeg;base64,/9j/4AAQ"}`, labelUser.Value, origin, 422)
 
+	testTrackerAndPush(t, ctx, a, request, session, second.Value)
 	request("POST", "/api/logout", "", session, origin, 204)
 	request("GET", dayURL, "", session, "", 401)
 	request("POST", "/api/login", credentials, "", origin, 200)
@@ -519,5 +521,79 @@ func TestGoalCalculation(t *testing.T) {
 	p.Age = 17
 	if _, reason := calculateGoals(p); reason == "" {
 		t.Fatal("minor must not receive a suggestion")
+	}
+}
+
+func testTrackerAndPush(t *testing.T, ctx context.Context, a *app, request func(string, string, string, string, string, int) *httptest.ResponseRecorder, session, other string) {
+	t.Helper()
+	if err := a.loadPushIdentity(ctx); err != nil {
+		t.Fatal(err)
+	}
+	firstKey := a.push.public
+	if err := a.loadPushIdentity(ctx); err != nil || firstKey == "" || firstKey != a.push.public {
+		t.Fatalf("VAPID identity must survive reload: %v", err)
+	}
+
+	origin := a.origin
+	request("GET", "/api/tracker", "", "", "", 401)
+	request("POST", "/api/tracker", `{"kind":"note","title":"Private","day":"2026-12-01"}`, session, origin, 400)
+	note := request("POST", "/api/tracker", `{"kind":"note","title":"Private","body":"Personal text"}`, session, origin, 201)
+	var item trackerItem
+	if err := json.Unmarshal(note.Body.Bytes(), &item); err != nil || item.ID == "" || item.Day != nil || item.Steps == nil {
+		t.Fatalf("unexpected note: %s (%v)", note.Body, err)
+	}
+	request("PUT", "/api/tracker/"+item.ID, `{"kind":"note","title":"Someone else's note"}`, other, origin, 404)
+	request("DELETE", "/api/tracker/"+item.ID, "", other, origin, 404)
+	if got := strings.TrimSpace(request("GET", "/api/tracker", "", other, "", 200).Body.String()); got != "[]" {
+		t.Fatalf("private records leaked: %s", got)
+	}
+	request("DELETE", "/api/tracker/"+item.ID, "", session, origin, 200)
+
+	_, browserKey, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request("PUT", "/api/push/subscription", `{"endpoint":"https://127.0.0.1/token"}`, session, origin, 400)
+	subscription := fmt.Sprintf(`{"endpoint":"https://fcm.googleapis.com/fcm/send/testing","keys":{"p256dh":%q,"auth":"AAECAwQFBgcICQoLDA0ODw"}}`, browserKey)
+	request("PUT", "/api/push/subscription", subscription, session, origin, 200)
+
+	const workout = `{"kind":"workout","title":"Private workout","day":"2026-12-03","minutes":35,"steps":[{"label":"Squats","done":true}]`
+	old := time.Now().Add(-time.Minute).UTC()
+	payload := workout + fmt.Sprintf(`,"reminder":%q}`, old.Format(time.RFC3339))
+	result := request("POST", "/api/tracker", payload, session, origin, 201)
+	if err := json.Unmarshal(result.Body.Bytes(), &item); err != nil || item.Day == nil || *item.Day != "2026-12-03" || len(item.Steps) != 1 || !item.Steps[0].Done {
+		t.Fatalf("bad workout round-trip: %s (%v)", result.Body, err)
+	}
+	request("POST", "/api/tracker", workout+fmt.Sprintf(`,"reminder":%q,"done":true}`, old.Format(time.RFC3339)), session, origin, 201)
+	request("POST", "/api/tracker", workout+fmt.Sprintf(`,"reminder":%q}`, old.Format(time.RFC3339)), other, origin, 201)
+
+	calls := 0
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Host != "fcm.googleapis.com" || r.Header.Get("Authorization") == "" || r.Header.Get("Content-Encoding") != "aes128gcm" {
+			t.Errorf("wrong push request: %s", r.URL.Host)
+		}
+		return &http.Response{StatusCode: 201, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})}
+	deliver := func(want int) {
+		t.Helper()
+		if err := a.deliverReminders(ctx, client); err != nil || calls != want {
+			t.Fatalf("sent %d push requests, want %d (%v)", calls, want, err)
+		}
+	}
+	deliver(1)
+	deliver(1)
+	request("PUT", "/api/tracker/"+item.ID, workout+fmt.Sprintf(`,"reminder":%q}`, old.Add(-time.Minute).Format(time.RFC3339)), session, origin, 200)
+	deliver(2)
+	request("DELETE", "/api/push/subscription", subscription, session, origin, 200)
+	deliver(2)
+	var owner account
+	if err := a.db.QueryRow(ctx, "SELECT id FROM accounts WHERE email='a@example.test'").Scan(&owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	weekStart := time.Now().UTC().Truncate(24 * time.Hour)
+	workouts, err := a.activityContext(ctx, owner, weekStart)
+	if err != nil || !strings.Contains(workouts, "выполнено тренировок: 1, указано минут: 35") || strings.Contains(workouts, "Private") {
+		t.Fatalf("weekly context must use only aggregates for workouts: %q (%v)", workouts, err)
 	}
 }

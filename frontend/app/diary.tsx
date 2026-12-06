@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, ChartNoAxesColumn, ChevronLeft, ChevronRight, CirclePlus, Coffee, Cookie, Moon, Plus, Settings2, Sun, UsersRound, Utensils } from "lucide-react";
+import { BookOpen, CalendarDays, ChartNoAxesColumn, ClipboardList, Dumbbell, ChevronLeft, ChevronRight, CirclePlus, Coffee, Cookie, Moon, Plus, UserRound, Sun, UsersRound, Utensils } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
 import { ActivityLog } from "./activity";
 import { Brand } from "./auth";
@@ -9,21 +9,28 @@ import { MealEditor, type Editor } from "./meal-editor";
 import { Settings, Weekly } from "./panels";
 import { Recipes } from "./recipes";
 import { MealPlan } from "./meal-plan";
+import { Tracker } from "./tracker";
 import { api, dateKey, empty, kinds, localDate, macros, message, monday, number, query, readable, RequestError, shift, sum, timeFormat, weekday, type Kind, type Meal, type Nutrition, type User } from "./model";
 
 const icons = { breakfast: Coffee, lunch: Sun, dinner: Moon, snack: Cookie };
-const items = [
+const foodPages = [
   { id: "diary", label: "Дневник", icon: BookOpen },
   { id: "week", label: "Неделя", icon: ChartNoAxesColumn },
   { id: "recipes", label: "Рецепты", icon: Utensils },
   { id: "table", label: "Таблица", icon: UsersRound },
-  { id: "settings", label: "Настройки", icon: Settings2 },
 ] as const;
-type Page = typeof items[number]["id"];
+const pages = [
+  { id: "today", label: "Сегодня", icon: CalendarDays },
+  { id: "plans", label: "Планы", icon: ClipboardList },
+  { id: "workouts", label: "Тренировки", icon: Dumbbell },
+  { id: "diary", label: "Еда", icon: Utensils },
+  { id: "settings", label: "Профиль", icon: UserRound },
+] as const;
+type Page = typeof pages[number]["id"] | typeof foodPages[number]["id"];
 const dayNames = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 
 export function Diary({ user }: { user: User }) {
-  const [page, setPage] = useState<Page>("diary");
+  const [page, setPage] = useState<Page>("today");
   const [today, setToday] = useState("");
   const [date, setDate] = useState("");
   const [targets, setTargets] = useState(user.goals);
@@ -32,18 +39,26 @@ export function Diary({ user }: { user: User }) {
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
-    const current = dateKey(new Date());
-    setToday(current);
-    setDate(current);
+    const initialDay = dateKey(new Date());
+    setToday(initialDay);
+    setDate(initialDay);
+    const refreshDay = () => setToday(dateKey(new Date()));
+    const timer = window.setInterval(refreshDay, 30_000);
+    window.addEventListener("focus", refreshDay);
     function followHash() {
       const current = window.location.hash.slice(1);
-      const item = items.find(({ id }) => id === current);
-      setPage(item?.id ?? "diary");
+      const item = [...pages, ...foodPages].find(({ id }) => id === current);
+      setPage(item?.id ?? "today");
       if (item?.id !== "diary") setNotice("");
     }
     followHash();
-    window.addEventListener("hashchange", followHash);
-    return () => window.removeEventListener("hashchange", followHash);
+    const onHashChange = () => { followHash(); window.scrollTo(0, 0); };
+    window.addEventListener("hashchange", onHashChange);
+    return () => {
+      window.removeEventListener("hashchange", onHashChange);
+      window.removeEventListener("focus", refreshDay);
+      window.clearInterval(timer);
+    };
   }, []);
 
   function saved(nextDate: string, text: string) {
@@ -54,6 +69,7 @@ export function Diary({ user }: { user: User }) {
     if (page === "recipes") window.location.hash = "diary";
   }
 
+  const food = foodPages.some(({ id }) => id === page);
   return <>
     <a className="skip" href="#content" onClick={(event) => {
       event.preventDefault();
@@ -64,16 +80,19 @@ export function Diary({ user }: { user: User }) {
     <header className="site-header">
       <div className="shell header-layout">
         <Brand />
-        <nav className="site-nav" aria-label="Разделы дневника">
-          {items.map(({id, icon: Icon, label}) => <a key={id} href={"#" + id} aria-current={page === id ? "page" : undefined}>
+        <nav className="site-nav" aria-label="Основные разделы">
+          {pages.map(({id, icon: Icon, label}) => <a key={id} href={"#" + id} aria-current={(page === id || (id === "diary" && food)) ? "page" : undefined}>
             <Icon size={19} aria-hidden="true" /><span>{label}</span>
           </a>)}
         </nav>
       </div>
     </header>
     <main className="shell main" id="content" tabIndex={-1}>
+      {food && <nav className="food-nav" aria-label="Питание">{foodPages.map(({ id, label, icon: Icon }) =>
+        <a key={id} href={"#" + id} aria-current={page === id ? "page" : undefined}><Icon size={17} aria-hidden="true" />{label}</a>)}</nav>}
       {notice && <p className="notice" role="status">{notice}</p>}
-      {date === "" ? <p role="status">Открываем дневник…</p> :
+      {date === "" ? <p role="status">Открываем ежедневник…</p> :
+        page === "today" || page === "plans" || page === "workouts" ? <Tracker key={page} section={page} today={today} onFood={() => { setDate(today); setEditor({}); window.location.hash = "diary"; }} /> :
         page === "diary" ? <DayView date={date} today={today} goals={targets} reload={reload} onDate={setDate} onEditor={setEditor} onEaten={() => saved(date, "Блюдо перенесено в дневник.")} /> :
         page === "week" ? <Weekly initialDate={date} goals={targets} ai={user.ai} /> :
         page === "recipes" ? <Recipes ai={user.ai} onPlan={(preset) => setEditor({ preset, planned: true })} /> :

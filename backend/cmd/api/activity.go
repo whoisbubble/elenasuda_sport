@@ -136,5 +136,24 @@ func (a *app) activityContext(ctx context.Context, user account, start time.Time
 		}
 		fmt.Fprintf(&contextText, "%d: %d заметок, %d указанных минут, %s.\n", day, entries, minutes, excerpt)
 	}
-	return contextText.String(), rows.Err()
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	workouts, err := a.db.Query(ctx, `
+  SELECT (done_at AT TIME ZONE $4)::date-$2::date+1 AS day,count(*),sum(minutes)
+  FROM tracker_items WHERE account_id=$1 AND kind='workout' AND done_at >= $5 AND done_at < $3
+  GROUP BY day ORDER BY day
+ `, user.ID, start.Format(time.DateOnly), start.AddDate(0, 0, 7), start.Location().String(), start)
+	if err != nil {
+		return "", err
+	}
+	defer workouts.Close()
+	for workouts.Next() {
+		var day, count, minutes int
+		if err := workouts.Scan(&day, &count, &minutes); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&contextText, "%d: выполнено тренировок: %d, указано минут: %d.\n", day, count, minutes)
+	}
+	return contextText.String(), workouts.Err()
 }

@@ -1,12 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/manrope";
+import "@fontsource/balsamiq-sans/700.css";
 import "./style.css";
 
-export const viewport: Viewport = { themeColor: "#f4f4fa", viewportFit: "cover" };
+export const viewport: Viewport = { themeColor: "#f8efdc", viewportFit: "cover" };
 
 export const metadata: Metadata = {
-  title: "Порция — дневник питания",
-  description: "Личный дневник питания",
+  title: "Как жизнь?",
+  description: "Дела, заметки, тренировки и питание",
   robots: { index: false, follow: false },
 };
 

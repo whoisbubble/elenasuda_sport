@@ -28,6 +28,7 @@ import (
 var migrations embed.FS
 
 type app struct {
+	push                   pushIdentity
 	commentZone            *time.Location
 	provider               *http.Client
 	weekInFlight           atomic.Int32
@@ -105,6 +106,9 @@ func run() error {
 	}
 
 	api := &app{db: db, commentZone: commentZone, provider: newProviderClient(), origin: origin, invite: os.Getenv("REGISTRATION_CODE"), apiKey: os.Getenv("DEEPSEEK_API_KEY"), perekKey: strings.TrimSpace(os.Getenv("PEREK_API_KEY")), aiPerUser: userLimit, aiGlobal: globalLimit, peakOnly: os.Getenv("DEEPSEEK_PEAK_ONLY") == "true"}
+	if err := api.loadPushIdentity(ctx); err != nil {
+		return fmt.Errorf("prepare web push: %w", err)
+	}
 	server := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: api.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 65 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	signals, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -114,8 +118,11 @@ func run() error {
 		defer close(workerDone)
 		api.cleanComments(workerCtx)
 	}()
+	pushDone := make(chan struct{})
+	go func() { defer close(pushDone); api.remind(workerCtx) }()
 	defer func() {
 		cancelWorker()
+		<-pushDone
 		<-workerDone
 	}()
 	stopped := make(chan struct{})
@@ -186,6 +193,13 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/login", a.auth(false))
 	mux.HandleFunc("POST /api/register", a.auth(true))
 	mux.HandleFunc("POST /api/logout", a.session(a.logout))
+	mux.HandleFunc("GET /api/tracker", a.session(a.tracker))
+	mux.HandleFunc("POST /api/tracker", a.session(a.saveTracker))
+	mux.HandleFunc("PUT /api/tracker/{id}", a.session(a.saveTracker))
+	mux.HandleFunc("DELETE /api/tracker/{id}", a.session(a.deleteTracker))
+	mux.HandleFunc("GET /api/push/key", a.session(a.pushKey))
+	mux.HandleFunc("PUT /api/push/subscription", a.session(a.savePush))
+	mux.HandleFunc("DELETE /api/push/subscription", a.session(a.savePush))
 	mux.HandleFunc("GET /api/me", a.session(a.me))
 	mux.HandleFunc("GET /api/profile", a.session(a.profile))
 	mux.HandleFunc("PUT /api/profile", a.session(a.saveProfile))
