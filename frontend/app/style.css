@@ -622,7 +622,8 @@ h1, h2 { letter-spacing: -.025em; }
   .header-layout { gap: .4rem; }
   .header-assistant { min-width: 44px; gap: .28rem; }
   .header-actions { gap: .3rem; }
-  .brand { font-size: 1.3rem; gap: .4rem; }
+  .brand { font-size: 1.25rem; gap: .35rem; white-space: nowrap; }
+  .brand-mark { flex: 0 0 34px; width: 34px; height: 34px; }
   .planner-group { padding: .75rem; }
 }
 @media (max-width: 359px) {
