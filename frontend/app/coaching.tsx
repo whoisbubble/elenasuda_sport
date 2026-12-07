@@ -107,7 +107,7 @@ export function CoachingSettings({ ai, onUse }: { ai: boolean; onUse: (goals: Nu
               <option value="male">Мужская</option>
             </select>
           </label>
-          <p className="field-note">Параметры нужны для приблизительного расчёта. Другие участники их не видят.</p>
+          <p className="field-note">Для расчёта используются последние вес и рост из <a href="#health/measure">дневника замеров</a>. Здесь можно задать исходные значения.</p>
         </details>
       </fieldset>
       <button className="primary" type="submit" disabled={!!busy}>{busy === "profile" ? "Сохраняем…" : "Сохранить цель и параметры"}</button>

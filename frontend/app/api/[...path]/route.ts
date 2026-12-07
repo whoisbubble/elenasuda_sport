@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 
-const routes = /^(?:health|login|register|logout|me|goals|(?:meals|recipes)(?:\/[1-9][0-9]*)?|plan(?:\/[1-9][0-9]*(?:\/eat)?)?|products\/(?:[0-9]{8,14}|search)|label|meals\/recent|estimate|week|usage|profile(?:\/avatar)?|avatars\/[1-9][0-9]*|table|coaching|coach|activity(?:\/[1-9][0-9]*)?|tracker(?:\/[1-9][0-9]*)?|push\/(?:key|subscription|preferences)|assistant(?:\/(?:apply|memory))?|chats(?:\/(?:unread|[1-9][0-9]*(?:\/read)?))?|comments\/[1-9][0-9]*(?:\/[1-9][0-9]*)?)$/;
+const routes = /^(?:health|login|register|logout|me|goals|(?:meals|recipes)(?:\/[1-9][0-9]*)?|plan(?:\/[1-9][0-9]*(?:\/eat)?)?|products\/(?:[0-9]{8,14}|search)|label|meals\/recent|estimate|week|usage|profile(?:\/avatar)?|avatars\/[1-9][0-9]*|table|coaching|coach|activity(?:\/[1-9][0-9]*)?|tracker(?:\/[1-9][0-9]*)?|push\/(?:key|subscription|preferences)|health-log(?:\/(?:sleep|wellbeing|measurement|defaults|reminder))?|insights|assistant(?:\/(?:apply|memory|profile))?|chats(?:\/(?:unread|[1-9][0-9]*(?:\/read)?))?|comments\/[1-9][0-9]*(?:\/[1-9][0-9]*)?)$/;
 
 async function proxy(request: NextRequest, context: RouteContext<"/api/[...path]">) {
   const { path } = await context.params;

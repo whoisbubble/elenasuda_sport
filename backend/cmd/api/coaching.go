@@ -46,7 +46,11 @@ type coachState struct {
 func (a *app) loadCoaching(ctx context.Context, user account) (coachingProfile, error) {
 	var p coachingProfile
 	err := a.db.QueryRow(ctx, `
-  SELECT aim,routine,age,height_cm,weight_kg,formula,activity FROM coaching_profiles WHERE account_id=$1
+  SELECT coalesce(p.aim,'maintain'),coalesce(p.routine,''),coalesce(p.age,0),
+         coalesce((SELECT m.height_cm FROM health_measurements m WHERE m.account_id=a.id AND m.height_cm IS NOT NULL ORDER BY m.day DESC LIMIT 1),p.height_cm,0),
+         coalesce((SELECT m.weight_kg FROM health_measurements m WHERE m.account_id=a.id AND m.weight_kg IS NOT NULL ORDER BY m.day DESC LIMIT 1),p.weight_kg,0),
+         coalesce(p.formula,''),coalesce(p.activity,'light')
+  FROM accounts a LEFT JOIN coaching_profiles p ON p.account_id=a.id WHERE a.id=$1
  `, user.ID).Scan(&p.Aim, &p.Routine, &p.Age, &p.Height, &p.Weight, &p.Formula, &p.Activity)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return coachingProfile{Aim: "maintain", Activity: "light"}, nil

@@ -6,7 +6,8 @@ import { ChevronLeft, ChevronRight, LogOut, ScanLine } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { ProfileSettings } from "./profile";
 import { CoachingSettings } from "./coaching";
-import { api, count, dollars, empty, localDate, macros, message, monday, number, query, readable, shift, sum, timeFormat, weekday, type Insight, type Nutrition, type Receipt, type User, type Usage, type Week } from "./model";
+import { api, count, dollars, empty, localDate, macros, message, monday, number, query, readable, shift, sum, timeFormat, weekday, type Nutrition, type Receipt, type User, type Usage, type Week } from "./model";
+
 
 function Bill({ receipt }: { receipt: Receipt }) {
   return <span className="bill">{dollars.format(receipt.usd)} <span>·</span> {count.format(receipt.input + receipt.output)} токенов</span>;
@@ -16,8 +17,6 @@ export function Weekly({initialDate, goals, ai}: {initialDate: string; goals: Nu
   const [start, setStart] = useState(() => monday(initialDate));
   const [data, setData] = useState<{ start: string; week?: Week; error?: string }>();
   const [retry, setRetry] = useState(0);
-  const [thinking, setThinking] = useState(false);
-  const [analysisError, setAnalysisError] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -39,26 +38,14 @@ export function Weekly({initialDate, goals, ai}: {initialDate: string; goals: Nu
   } : empty;
 
   function move(days: number) {
-    setAnalysisError("");
     setStart(shift(start, days));
-  }
-
-  async function analyze() {
-    setThinking(true);
-    setAnalysisError("");
-    try {
-      const insight = await api<Insight>("week?" + query(start), { method: "POST" });
-      setData((current) => current?.week && current.start === start ? { start, week: { ...current.week, insight } } : current);
-    } catch (error) {
-      setAnalysisError(message(error));
-    } finally { setThinking(false); }
   }
 
   return <>
     <div className="page-heading"><div><p className="date-line">{readable(start)} – {readable(shift(start, 6))} / {localDate(start).getFullYear()}</p><h1>Неделя</h1></div>
       <div className="period-nav">
-        <button type="button" className="icon-button" disabled={thinking || start <= "2000-01-03"} aria-label="Предыдущая неделя" onClick={() => move(-7)}><ChevronLeft size={21} aria-hidden="true" /></button>
-        <button type="button" className="icon-button" disabled={thinking || start >= "2100-12-27"} aria-label="Следующая неделя" onClick={() => move(7)}><ChevronRight size={21} aria-hidden="true" /></button>
+        <button type="button" className="icon-button" disabled={start <= "2000-01-03"} aria-label="Предыдущая неделя" onClick={() => move(-7)}><ChevronLeft size={21} aria-hidden="true" /></button>
+        <button type="button" className="icon-button" disabled={start >= "2100-12-27"} aria-label="Следующая неделя" onClick={() => move(7)}><ChevronRight size={21} aria-hidden="true" /></button>
       </div>
     </div>
     {!result && <p className="panel" role="status">Загружаем сводку…</p>}
@@ -84,23 +71,18 @@ export function Weekly({initialDate, goals, ai}: {initialDate: string; goals: Nu
           </dl> : <p className="subtle">Добавьте хотя бы один приём пищи за эти дни.</p>}
         </section>
         <section className="panel advice" aria-labelledby="advice-heading">
-          <h2 id="advice-heading"><ScanLine size={21} aria-hidden="true" /> Анализ DeepSeek</h2>
-          {result.week.insight ? <>
-            <p className="advice-text">{result.week.insight.advice}</p>
-            <Bill receipt={result.week.insight.receipt} />
-          </> : <>
-            <p className="subtle">В анализ попадут итоги КБЖУ, твоя цель, краткое описание режима и выдержки из заметок об активности.</p>
-            {ai ? <button className="secondary" type="button" disabled={thinking || (logged.length === 0 && !result.week.hasActivity)} onClick={analyze}>{thinking ? "Готовим анализ…" : "Проанализировать неделю"}</button> :
-              <p className="subtle">Доступ появится после подключения ключа DeepSeek.</p>}
-            {analysisError && <p className="error" role="alert">{analysisError}</p>}
-          </>}
+          <h2 id="advice-heading"><ScanLine size={21} aria-hidden="true" /> Анализ питания</h2>
+          <p className="subtle">Итоги по калориям, БЖУ и записям за выбранную неделю.</p>
+          {ai ? <div className="heading-actions"><a className="secondary" href={"#analysis/food/" + start}>Открыть анализ питания</a>
+            <a className="tracker-link" href={"#analysis/overall/" + start}>Все разделы</a></div> :
+            <p className="subtle">Доступ появится после подключения ключа DeepSeek.</p>}
         </section>
       </div>
     </div>}
   </>;
 }
 
-const usageLabels = {meal:"Оценка порции",week:"Анализ недели",goal:"Совет по норме",assistant:"Ассистент"};
+const usageLabels = {meal:"Оценка порции",week:"Анализ дневника",goal:"Совет по норме",assistant:"Ассистент"};
 const targetLimits = { kcal: 10000, protein: 1000, fat: 1000, carbs: 2000 };
 
 export function Settings({ user, onGoals }: { user: User; onGoals: (goals: Nutrition) => void }) {

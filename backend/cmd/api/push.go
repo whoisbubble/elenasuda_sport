@@ -130,6 +130,9 @@ func (a *app) remind(ctx context.Context) {
 		if err := a.deliverSocialPush(ctx, client); err != nil && ctx.Err() == nil {
 			slog.Warn("process social notifications", "error", err)
 		}
+		if err := a.deliverMeasurementReminders(ctx, client); err != nil && ctx.Err() == nil {
+			slog.Warn("process measurement reminders", "error", err)
+		}
 		select {
 		case <-ctx.Done():
 			return

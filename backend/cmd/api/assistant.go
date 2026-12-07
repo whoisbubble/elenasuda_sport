@@ -22,6 +22,8 @@ const assistantWorkout = `Режим: предложи посильную тре
 
 const assistantDay = `Режим: спланируй день, учитывая местное время, уже назначенные дела, тренировки и сроки. Не переносить уже назначенные будущие тренировки на сегодня без соответствующей просьбы. Предложи выполнимый порядок с паузой, едой или отдыхом. Время строго HH:MM; оставайся между текущим временем и концом дня. До 8 строк. Для существующей записи используй только её ref из списка, по одному разу, title для неё можно опустить. Для паузы, еды или новой идеи используй ref=0 и короткий title, они не сохранятся. Не добавляй выдуманную существующую задачу. Если до конца дня не осталось времени, верни краткую подсказку и пустой список. JSON: {"answer":"...", "plan":[{"ref":1,"time":"18:00"},{"ref":0,"time":"19:30","title":"Ужин и перерыв"}]}`
 
+const assistantHealth = `Режим свободного вопроса о здоровье, привычках и самочувствии взрослого. Отвечай на конкретный вопрос; если данных мало, назови это и задай не более одного короткого уточнения. Связывай с записью дневника только при наличии конкретного наблюдения, называй период и количество записей. Не делай выводов о причинах или диагнозах по дневнику, не оценивать симптомы как безопасные, не подбирай лечение, анализы или препараты и не советуй менять назначения. При обсуждении симптомов помоги собрать наблюдения, понять, о чём спросить специалиста, и предложи обратиться за медицинской оценкой, если симптомы новые, беспокоят, сохраняются или усиливаются. Если сообщают о потенциально неотложных признаках, например внезапной боли в груди, затруднении дыхания, признаках инсульта, потере сознания или непосредственной опасности себе или другим, ответ начни с немедленного обращения в местную экстренную службу, не продолжай обычным советом. Никаких ссылок или выдуманных источников. До 2–3 коротких абзацев. Пример JSON: {"answer":"..."}`
+
 type assistantMeal struct {
 	Name    string `json:"name"`
 	Portion string `json:"portion"`
@@ -191,11 +193,18 @@ func (a *app) assistant(w http.ResponseWriter, r *http.Request, user account) {
 		fail(w, 400, "Сократите запрос или уточнение.")
 		return
 	}
+	profile, err := a.loadAssistantProfile(r.Context(), user)
+	if err != nil {
+		unexpected(w, err)
+		return
+	}
 	payload := map[string]any{"localTime": now.Format("15:04")}
+	if profile.Context != "" {
+		payload["personalContext"] = assistantText(profile.Context, 650)
+	}
 	var instructions string
 	var choices []assistantCandidate
 	var balance *assistantBalance
-	var err error
 	switch input.Mode {
 	case "food":
 		instructions = assistantFood
@@ -212,6 +221,33 @@ func (a *app) assistant(w http.ResponseWriter, r *http.Request, user account) {
 		instructions = assistantDay
 		choices, err = a.assistantPlanContext(r, user, date)
 		payload["openItems"] = choices
+	case "health":
+		if input.Question == "" {
+			fail(w, 400, "Введите вопрос о здоровье, привычках или самочувствии.")
+			return
+		}
+		instructions = assistantHealth
+		start := date.AddDate(0, 0, -6)
+		var data map[string]any
+		data, err = a.healthData(r.Context(), user, start, date.AddDate(0, 0, 1), "overall", profile.ShareWellbeing)
+		if err == nil {
+			data["from"], data["to"] = start.Format(time.DateOnly), date.Format(time.DateOnly)
+			var coaching coachingProfile
+			coaching, err = a.loadCoaching(r.Context(), user)
+			data["goal"] = aimLabels[coaching.Aim]
+			data["routine"] = assistantText(coaching.Routine, 120)
+			measurements := map[string]any{}
+			if coaching.Weight > 0 {
+				measurements["weightKg"] = coaching.Weight
+			}
+			if coaching.Height > 0 {
+				measurements["heightCm"] = coaching.Height
+			}
+			if len(measurements) > 0 {
+				data["latestMeasurements"] = measurements
+			}
+			payload["recentDiary"] = data
+		}
 	default:
 		fail(w, 400, "Выберите, с чем нужна помощь.")
 		return
@@ -269,6 +305,8 @@ func parseAssistantResult(raw, mode string, date, now time.Time, choices []assis
 	}
 	result := assistantResult{Answer: strings.TrimSpace(output.Answer)}
 	switch mode {
+	case "health":
+		return result, true
 	case "food":
 		if len(output.Meals) < 2 || len(output.Meals) > 3 {
 			return assistantResult{}, false

@@ -1,8 +1,9 @@
 "use client";
 
 import { BookOpen, CalendarDays, ChartNoAxesColumn, ClipboardList, Dumbbell, ChevronLeft, ChevronRight, CirclePlus, Coffee, Cookie, Moon, Plus, MessageCircle, Sparkles, UserRound, Sun, UsersRound, Utensils } from "lucide-react";
-import { useEffect, useState, type CSSProperties } from "react";
-import { ActivityLog } from "./activity";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Health } from "./health";
+import { HealthAnalysis } from "./health-analysis";
 import { Assistant } from "./assistant";
 import { Chats, useChatUnread } from "./chats";
 import { Brand } from "./auth";
@@ -28,7 +29,7 @@ const pages = [
   { id: "diary", label: "Еда", icon: Utensils },
   { id: "chats", label: "Чаты", icon: MessageCircle },
 ] as const;
-type Page = typeof pages[number]["id"] | typeof foodPages[number]["id"] | "assistant" | "settings";
+type Page = typeof pages[number]["id"] | typeof foodPages[number]["id"] | "assistant" | "settings" | "health" | "analysis";
 const dayNames = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 
 export function Diary({ user }: { user: User }) {
@@ -41,6 +42,8 @@ export function Diary({ user }: { user: User }) {
   const [reload, setReload] = useState(0);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [notice, setNotice] = useState("");
+  const frame = useRef<HTMLDivElement>(null);
+  const scrolling = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const initialDay = dateKey(new Date());
@@ -52,17 +55,48 @@ export function Diary({ user }: { user: User }) {
     function followHash() {
       const [current, ...rest] = window.location.hash.slice(1).split("/");
       const item = [...pages, ...foodPages].find(({ id }) => id === current);
-      const page = current === "settings" || current === "assistant" ? current : item?.id ?? "today";
+      const page = current === "settings" || current === "assistant" || current === "health" || current === "analysis" ? current : item?.id ?? "today";
       setLocation({ page, target: rest.join("/") });
-      if (page !== "diary") setNotice("");
+      if (page !== "diary" && page !== "today") setNotice("");
     }
     followHash();
-    const onHashChange = () => { followHash(); window.scrollTo(0, 0); };
+    const onHashChange = () => { followHash(); scrolling.current?.scrollTo(0, 0); window.scrollTo(0, 0); };
     window.addEventListener("hashchange", onHashChange);
     return () => {
       window.removeEventListener("hashchange", onHashChange);
       window.removeEventListener("focus", refreshDay);
       window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const element = frame.current;
+    if (!viewport || !element) return;
+    let animation = 0;
+    function resize() {
+      cancelAnimationFrame(animation);
+      animation = requestAnimationFrame(() => {
+        if (!element || !viewport) return;
+        const editing = document.activeElement?.matches("textarea, [contenteditable='true'], input:not([type='checkbox']):not([type='radio']):not([type='file'])");
+        const keyboard = editing && viewport.scale === 1 && window.innerHeight - viewport.height > 125;
+        if (keyboard) {
+          element.dataset.keyboard = "true";
+          element.style.setProperty("--app-visual-height", Math.floor(viewport.height) + "px");
+        } else {
+          delete element.dataset.keyboard;
+          element.style.removeProperty("--app-visual-height");
+        }
+      });
+    }
+    viewport.addEventListener("resize", resize);
+    document.addEventListener("focusin", resize);
+    document.addEventListener("focusout", resize);
+    return () => {
+      cancelAnimationFrame(animation);
+      viewport.removeEventListener("resize", resize);
+      document.removeEventListener("focusin", resize);
+      document.removeEventListener("focusout", resize);
     };
   }, []);
 
@@ -75,7 +109,17 @@ export function Diary({ user }: { user: User }) {
   }
 
   const food = foodPages.some(({ id }) => id === page);
-  return <>
+  function navigation(variant: "desktop" | "mobile") {
+    return <nav className={"site-nav site-nav--" + variant} aria-label="Основные разделы">
+      {pages.map(({id, icon: Icon, label}) => <a key={id} href={"#" + id} aria-current={(page === id || (id === "diary" && food)) ? "page" : undefined}
+        onClick={() => { if (id === "diary" && page === "today") setDate(today); }}>
+        <Icon size={19} aria-hidden="true" /><span>{label}</span>
+        {id === "chats" && unread > 0 && <span className="nav-unread"><span className="sr-only">Непрочитанных: </span>{unread > 99 ? "99+" : unread}</span>}
+      </a>)}
+    </nav>;
+  }
+
+  return <div className="app-frame" ref={frame}>
     <a className="skip" href="#content" onClick={(event) => {
       event.preventDefault();
       const target = document.getElementById("content");
@@ -85,14 +129,9 @@ export function Diary({ user }: { user: User }) {
     <header className="site-header">
       <div className="shell header-layout">
         <Brand />
-        <nav className="site-nav" aria-label="Основные разделы">
-          {pages.map(({id, icon: Icon, label}) => <a key={id} href={"#" + id} aria-current={(page === id || (id === "diary" && food)) ? "page" : undefined}>
-            <Icon size={19} aria-hidden="true" /><span>{label}</span>
-            {id === "chats" && unread > 0 && <span className="nav-unread"><span className="sr-only">Непрочитанных: </span>{unread > 99 ? "99+" : unread}</span>}
-          </a>)}
-        </nav>
+        {navigation("desktop")}
         <div className="header-actions">
-          <a className="header-assistant secondary" href="#assistant" aria-current={page === "assistant" ? "page" : undefined} aria-label="Ассистент">
+          <a className="header-assistant secondary" href="#assistant/health" aria-current={page === "assistant" ? "page" : undefined} aria-label="Ассистент">
             <Sparkles size={19} aria-hidden="true" /><span>Ассистент</span>
           </a>
           <a className="icon-button" href="#settings" aria-current={page === "settings" ? "page" : undefined} aria-label="Профиль" title="Профиль">
@@ -101,23 +140,32 @@ export function Diary({ user }: { user: User }) {
         </div>
       </div>
     </header>
-    <main className="shell main" id="content" tabIndex={-1}>
+    <main className="app-content" id="content" tabIndex={-1} ref={scrolling}>
+      <div className="shell main">
       {food && <nav className="food-nav" aria-label="Питание">{foodPages.map(({ id, label, icon: Icon }) =>
         <a key={id} href={"#" + id} aria-current={page === id ? "page" : undefined}><Icon size={17} aria-hidden="true" />{label}</a>)}</nav>}
       {notice && <p className="notice" role="status">{notice}</p>}
       {date === "" ? <p role="status">Открываем ежедневник…</p> :
-        page === "today" || page === "plans" || page === "workouts" ? <Tracker key={page + "/" + target} section={page} today={today} openHistory={page === "workouts" && target === "history"} onFood={() => { setDate(today); setEditor({}); window.location.hash = "diary"; }} /> :
+        page === "today" ? <Tracker key="today" section="today" today={today} food={{ goals: targets, reload,
+          onMeal: (meal) => { setDate(today); setEditor(meal ? { meal } : {}); },
+          onDiary: () => setDate(today),
+        }} /> :
+        page === "plans" || page === "workouts" ? <Tracker key={page + "/" + target} section={page} today={today} openHistory={page === "workouts" && target === "history"} /> :
         page === "diary" ? <DayView date={date} today={today} goals={targets} reload={reload} onDate={setDate} onEditor={setEditor} onEaten={() => saved(date, "Блюдо перенесено в дневник.")} /> :
         page === "week" ? <Weekly initialDate={date} goals={targets} ai={user.ai} /> :
         page === "recipes" ? <Recipes ai={user.ai} onPlan={(preset) => setEditor({ preset, planned: true })} /> :
         page === "table" ? <FoodTable initialDate={date} threadTarget={target} /> :
         page === "chats" ? <Chats peerID={target} onUnreadChange={refreshUnread} /> :
         page === "assistant" ? <Assistant key={target} today={today} ai={user.ai}
-          initialMode={target === "workout" || target === "day" ? target : "food"} /> :
+          initialMode={target === "workout" || target === "day" || target === "food" ? target : "health"} /> :
+        page === "health" ? <Health today={today} target={target} /> :
+        page === "analysis" ? <HealthAnalysis today={today} ai={user.ai} target={target} /> :
         <Settings user={{ ...user, goals: targets }} onGoals={setTargets} />}
+      </div>
     </main>
+    {navigation("mobile")}
     {editor && <MealEditor entry={editor} date={date} ai={user.ai} onClose={() => setEditor(null)} onSaved={saved} />}
-  </>;
+  </div>;
 }
 
 function DayView({date, today, goals, reload, onDate, onEditor, onEaten}: {
@@ -196,7 +244,7 @@ function DayView({date, today, goals, reload, onDate, onEditor, onEaten}: {
           </section>;
         })}
         <MealPlan key={date} date={date} reload={reload} onEditor={onEditor} onEaten={onEaten} />
-        <ActivityLog key={date} date={date} />
+
       </section>
     </div>}
   </>;

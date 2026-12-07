@@ -1,16 +1,19 @@
 "use client";
 
-import { ArrowRight, Bell, CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, ClipboardList, Dumbbell, History, NotebookPen, Plus, RotateCcw, Search, Sparkles, Trash2, Utensils, X } from "lucide-react";
+import { ArrowRight, Bell, CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, ClipboardList, Dumbbell, History, NotebookPen, Plus, RotateCcw, Search, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { CalendarFriend } from "./tracker-art";
+import { DashboardHeading, DashboardNutrition, type DashboardFood } from "./dashboard";
+import { HealthQuick } from "./health";
 import { api, dateKey, localDate, message, monday, readable, shift, timeFormat, weekday } from "./model";
 
 type Kind = "task" | "note" | "workout";
-type Section = "today" | "plans" | "workouts";
+type TrackerProps = { today: string } & (
+  { section: "today"; food: DashboardFood; openHistory?: never } |
+  { section: "plans" | "workouts"; food?: never; openHistory?: boolean }
+);
 type Step = { label: string; done: boolean };
 type Draft = { kind: Kind; title: string; body: string; day: string | null; plannedTime: string | null; reminder: string | null; done: boolean; minutes: number; steps: Step[] };
 type Item = Draft & { id: string; completedAt: string | null; activityDay: string | null };
-const headings = { task: "Дела", note: "Заметки", workout: "Тренировки" };
 const actions = { task: "Новое дело", note: "Новая заметка", workout: "Новая тренировка" };
 const emptyText = { task: "Добавьте первое дело, чтобы держать планы под рукой.", note: "Запишите мысль, идею или то, что хочется запомнить.", workout: "Запланируйте занятие и добавьте упражнения, которые хотите выполнить." };
 
@@ -30,7 +33,7 @@ function performed(item: Item) {
 const shortWeekday = new Intl.DateTimeFormat("ru-RU", { weekday: "short" });
 const groupNames = { overdue: "Просрочено", current: "Сегодня", upcoming: "Предстоящие", anytime: "Без даты" };
 
-export function Tracker({ section, today, onFood, openHistory = false }: { section: Section; today: string; onFood: () => void; openHistory?: boolean }) {
+export function Tracker({ section, today, food, openHistory = false }: TrackerProps) {
   const [kind, setKind] = useState<"task" | "note">("task");
   const [items, setItems] = useState<Item[]>();
   const [editor, setEditor] = useState<{ draft: Draft; id?: string }>();
@@ -79,15 +82,15 @@ export function Tracker({ section, today, onFood, openHistory = false }: { secti
     ((item.day !== null && item.day <= today) || (item.reminder !== null && Date.parse(item.reminder) <= clock)));
   const errors = error && <p className="error" role="alert">{error}</p>;
 
-  function add(next: Kind, day = today) {
-    setEditor({ draft: { kind: next, title: "", body: "", day: next === "note" ? null : day, plannedTime: null, reminder: null, done: false, minutes: 0, steps: [] } });
+  function add(next: Kind, day = today, done = false) {
+    setEditor({ draft: { kind: next, title: "", body: "", day: next === "note" ? null : day, plannedTime: null, reminder: null, done, minutes: 0, steps: [] } });
   }
 
   async function save(draft: Draft, id?: string) {
     try {
       const updated = await api<Item>(id ? "tracker/" + id : "tracker", { method: id ? "PUT" : "POST", body: draft });
       setItems((current) => [updated, ...(current ?? []).filter((item) => item.id !== updated.id)]);
-      setNotice(draft.done ? "Отмечено как выполненное." : "Сохранено.");
+      setNotice(!id && draft.kind === "workout" && draft.done ? "Тренировка записана." : draft.done ? "Отмечено как выполненное." : "Сохранено.");
     } catch (err) {
       throw new Error(message(err));
     }
@@ -168,37 +171,41 @@ export function Tracker({ section, today, onFood, openHistory = false }: { secti
   const loading = !items && (error ? <div className="tracker-empty">{errors}<button type="button" className="secondary" onClick={() => { setError(""); setRetry(retry + 1); }}>Повторить</button></div>
     : <p className="tracker-empty" role="status">Открываем записи…</p>);
 
+  const workoutToday = items?.filter((item) => item.kind === "workout" && item.done && performed(item) === today);
+  const plannedWorkout = due.find((item) => item.kind === "workout");
+  const taskCount = due.filter((item) => item.kind === "task").length;
   return <>
-    {section === "today" ? <>
-      <section className="today-hero" aria-labelledby="today-title">
-        <div><p className="today-date"><CalendarDays size={18} aria-hidden="true" /><time dateTime={today}>{weekday(today)}, {readable(today)}</time></p>
-          <h1 id="today-title">Сегодня</h1>
-          <p>Планы, тренировки и питание на день.</p>
-          <button type="button" className="primary" disabled={!items} onClick={() => add("task")}><Plus size={19} aria-hidden="true" /> Новое дело</button>
+    {section === "today" && food ? <div className="dashboard">
+      <DashboardHeading today={today} />
+      <DashboardNutrition today={today} {...food} />
+      <section className="today-panel dashboard-workouts" aria-labelledby="today-workout">
+        <div className="today-panel-head">
+          <span className="today-stamp workout"><Dumbbell size={21} aria-hidden="true" /></span>
+          <div><h2 id="today-workout">Тренировки</h2>
+            <p>{!items ? "Загружаем тренировки…" : workoutToday?.length ?
+              workoutToday.length + " за сегодня · " + workoutToday.reduce((sum, item) => sum + item.minutes, 0) + " мин" :
+              plannedWorkout ? plannedWorkout.title : "За сегодня тренировок нет."}</p></div>
         </div>
-        <CalendarFriend />
-      </section>
-      {loading}
-      {items && <div className="today-grid">
-        {([{ key: "task", icon: ClipboardList, route: "#plans", link: "К списку дел" }, { key: "workout", icon: Dumbbell, route: "#workouts", link: "К тренировкам" }] as const).map(({ key, icon: Icon, route, link }) => {
-          const pending = due.filter((item) => item.kind === key);
-          const completed = items.filter((item) => item.kind === key && item.done && performed(item) === today).length;
-          return <section className="today-panel" key={key} aria-labelledby={"today-" + key}>
-            <div className="today-panel-head"><span className={"today-stamp " + key}><Icon size={22} aria-hidden="true" /></span>
-              <div><h2 id={"today-" + key}>{headings[key]}</h2><p>{pending.length} в планах{completed > 0 && " · " + completed + " выполнено"}</p></div></div>
-            {pending.length > 0 ? <div className="tracker-list">{pending.slice(0, 3).map(card)}</div> : <p className="today-no-plans">На сегодня ничего не запланировано.</p>}
-            <a className="tracker-link" href={route}>{link}<ArrowRight size={17} aria-hidden="true" /></a>
-          </section>;
-        })}
-      </div>}
-      <section className="today-panel today-food" aria-labelledby="today-food"><span className="today-stamp food"><Utensils size={22} aria-hidden="true" /></span>
-        <div><h2 id="today-food">Дневник питания</h2><p>Запишите приём пищи и проверьте КБЖУ.</p></div>
-        <div className="today-food-actions">
-          <button type="button" className="secondary" onClick={onFood}><Plus size={18} aria-hidden="true" /> Добавить еду</button>
-          <a className="tracker-link" href="#assistant"><Sparkles size={17} aria-hidden="true" /> Спросить ассистента</a>
+        <div className="dashboard-quick-actions">
+          <button type="button" className="secondary" disabled={!items} onClick={() => add("workout", today, true)}><Plus size={18} aria-hidden="true" /> Записать тренировку</button>
+          <a className="tracker-link" href="#workouts">К плану <ArrowRight size={17} aria-hidden="true" /></a>
         </div>
       </section>
-    </> : <>
+      <HealthQuick today={today} />
+      <section className="today-panel dashboard-plans" aria-labelledby="today-plans">
+        <div className="today-panel-head">
+          <span className="today-stamp"><ClipboardList size={21} aria-hidden="true" /></span>
+          <div><h2 id="today-plans">Планы и заметки</h2>
+            <p>{items ? taskCount ? "Сегодня и просрочено: " + taskCount : "Срочных дел нет." : "Загружаем планы…"}</p></div>
+        </div>
+        <div className="dashboard-quick-actions">
+          <a className="tracker-link" href="#plans">К планам <ArrowRight size={17} aria-hidden="true" /></a>
+          <button type="button" className="secondary" disabled={!items} onClick={() => add("note")}><Plus size={17} aria-hidden="true" /> Заметка</button>
+          <button type="button" className="secondary" disabled={!items} onClick={() => add("task")}><Plus size={17} aria-hidden="true" /> Дело</button>
+        </div>
+      </section>
+      {!items && error && loading}
+    </div> : <>
       <div className="page-heading tracker-heading"><div><h1>{section === "plans" ? "Планы" : "Тренировки"}</h1>
         <p>{section === "plans" ? "Дела, сроки и мысли, которые хочется сохранить." : "План занятий, список упражнений и история."}</p></div>
         <button type="button" className="primary" disabled={!items} onClick={() => add(mode)}><Plus size={20} aria-hidden="true" />{actions[mode]}</button>
@@ -319,7 +326,8 @@ function TrackerEditor({ draft, id, close, onSave, onRemove }: { draft: Draft; i
     event.preventDefault();
     const values = new FormData(event.currentTarget);
     const reminder = String(values.get("reminder") ?? "");
-    const day = String(values.get("day") ?? "") || null;
+    const loggedWorkout = !id && draft.kind === "workout" && draft.done;
+    const day = loggedWorkout ? draft.day : String(values.get("day") ?? "") || null;
     const plannedTime = String(values.get("plannedTime") ?? "") || null;
     if (plannedTime && !day) { setError("Укажи дату для запланированного времени."); return; }
     setBusy(true);
@@ -327,7 +335,7 @@ function TrackerEditor({ draft, id, close, onSave, onRemove }: { draft: Draft; i
     try {
       await onSave({ ...draft, title: String(values.get("title")), body: String(values.get("body")),
         day, plannedTime, reminder: reminder ? new Date(reminder).toISOString() : null,
-        minutes: Number(values.get("minutes") ?? 0), steps: steps.filter((step) => step.label.trim()) });
+        minutes: Number(values.get("minutes") ?? 0), steps: steps.filter((step) => step.label.trim()).map((step) => loggedWorkout ? { ...step, done: true } : step) });
     } catch (err) { setError(message(err)); setBusy(false); }
   }
 
@@ -335,18 +343,18 @@ function TrackerEditor({ draft, id, close, onSave, onRemove }: { draft: Draft; i
     event.preventDefault();
     if (!busy) close();
   }}>
-    <div className="editor-head"><h2 id="tracker-editor-title">{id ? "Редактировать запись" : actions[draft.kind]}</h2>
+    <div className="editor-head"><h2 id="tracker-editor-title">{id ? "Редактировать запись" : draft.done && draft.kind === "workout" ? "Записать тренировку" : actions[draft.kind]}</h2>
       <button type="button" className="icon-button" disabled={busy} aria-label="Закрыть" onClick={close}><X size={20} aria-hidden="true" /></button></div>
     <form onSubmit={submit}>
       <fieldset disabled={busy}>
         <label>Название<input name="title" required maxLength={140} defaultValue={draft.title} placeholder={draft.kind === "workout" ? "Например, тренировка ног" : undefined} /></label>
         <label>{draft.kind === "note" ? "Текст заметки" : "Подробности"}<textarea name="body" maxLength={4000} rows={draft.kind === "note" ? 6 : 3} defaultValue={draft.body} /></label>
-        {draft.kind !== "note" && <div className="tracker-fields">
+        {draft.kind !== "note" && (id || !draft.done) && <div className="tracker-fields">
           <label>Дата<input type="date" name="day" min="2000-01-01" max="2100-12-31" defaultValue={draft.day ?? ""} /></label>
           <label>Время по плану<input type="time" name="plannedTime" defaultValue={draft.plannedTime ?? ""} /></label>
           <label className="tracker-reminder">Напомнить в<input type="datetime-local" name="reminder" min="2000-01-01T00:00" max="2100-12-31T23:59" defaultValue={draft.reminder ? localReminder(draft.reminder) : ""} /></label>
         </div>}
-        {draft.kind !== "note" && <p className="field-note">Напоминание использует местное время. Push включается в профиле.</p>}
+        {draft.kind !== "note" && (id || !draft.done) && <p className="field-note">Напоминание использует местное время. Push включается в профиле.</p>}
         {draft.kind === "workout" && <div className="workout-fields">
           <label>Длительность, мин<input type="number" name="minutes" min={0} max={1440} inputMode="numeric" defaultValue={draft.minutes || ""} /></label>
           <fieldset className="workout-exercises"><legend>Упражнения</legend>

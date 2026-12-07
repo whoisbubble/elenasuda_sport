@@ -135,6 +135,9 @@ func (a *app) askAI(ctx context.Context, user account, kind, prompt string, part
 	if kind == "meal" && prompt != labelPrompt {
 		payload["max_output_tokens"] = 2100
 	}
+	if kind == "week" {
+		payload["max_output_tokens"] = 700
+	}
 	if kind == "assistant" {
 		payload["max_output_tokens"] = 1100
 	}
@@ -360,13 +363,7 @@ func (a *app) analyzeWeek(w http.ResponseWriter, r *http.Request, user account) 
 		unexpected(w, err)
 		return
 	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		if err := lock.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Warn("release analysis lock", "error", err)
-		}
-	}()
+	defer rollbackAnalysis(lock)
 	var acquired bool
 	if err := lock.QueryRow(r.Context(), "SELECT pg_try_advisory_xact_lock(1749300103000000000 + $1::bigint)", user.ID).Scan(&acquired); err != nil {
 		unexpected(w, err)
@@ -432,13 +429,7 @@ func (a *app) analyzeWeek(w http.ResponseWriter, r *http.Request, user account) 
 		unexpected(w, err)
 		return
 	}
-	_, err = lock.Exec(ctx, `
-		INSERT INTO assistant_memory (account_id,summary,week_start) VALUES ($1,$2,$3::date)
-		ON CONFLICT (account_id) DO UPDATE SET summary=excluded.summary,week_start=excluded.week_start,
-			updated_at=clock_timestamp()
-		WHERE assistant_memory.updated_at <= $4 AND
-			(assistant_memory.week_start IS NULL OR assistant_memory.week_start <= excluded.week_start)
-	`, user.ID, output.Summary, weekStart, analysisStarted)
+	err = writeAssistantMemory(ctx, lock, user, weekStart, output.Summary, analysisStarted)
 	if err != nil {
 		unexpected(w, err)
 		return

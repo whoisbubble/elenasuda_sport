@@ -510,7 +510,9 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 	request("POST", "/api/label", `{"name":"Нечитаемая","image":"data:image/jpeg;base64,/9j/4AAQ"}`, labelUser.Value, origin, 422)
 
 	testTrackerAndPush(t, ctx, a, request, session, second.Value)
+	testHealthLog(t, ctx, a, request, session, second.Value)
 	testPrivateChats(t, ctx, a, request, session, second.Value, labelUser.Value)
+	testPersonalHealthAnalysis(t, a, request, second.Value, labelUser.Value)
 	request("POST", "/api/logout", "", session, origin, 204)
 	request("GET", dayURL, "", session, "", 401)
 	request("POST", "/api/login", credentials, "", origin, 200)

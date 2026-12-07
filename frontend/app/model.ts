@@ -13,7 +13,6 @@ export type FoodTableData = {
   weekEnd: string;
   members: { id: number; name: string; avatarUrl: string; rank: number; days: number; kcal: number; own: boolean; meals: Meal[] }[];
 };
-export type ActivityNote = { id: number; title: string; body: string; minutes: number; fromDiary: boolean };
 export type CoachingProfile = {
   aim: "maintain" | "lose" | "gain" | "performance";
   routine: string; age: number; height: number; weight: number;

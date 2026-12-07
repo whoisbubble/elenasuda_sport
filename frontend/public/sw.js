@@ -7,7 +7,7 @@ self.addEventListener("activate", (event) => {
 });
 
 function allowedTarget(url) {
-  return typeof url === "string" && /^\/#(?:plans|workouts|chats\/[1-9]\d*|table\/[1-9]\d*\/[1-9]\d*)$/.test(url);
+  return typeof url === "string" && /^\/#(?:plans|workouts|health\/measure|chats\/[1-9]\d*|table\/[1-9]\d*\/[1-9]\d*)$/.test(url);
 }
 
 self.addEventListener("push", (event) => {

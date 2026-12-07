@@ -1,19 +1,21 @@
 "use client";
 
-import { CalendarRange, ChefHat, Dumbbell, Plus, Sparkles, X } from "lucide-react";
+import { CalendarRange, ChefHat, Dumbbell, HeartPulse, Plus, Sparkles, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, count, dollars, macros, message, number, query, readable, RequestError, shift, type Nutrition, type Receipt } from "./model";
 import "./assistant.css";
 
-export type AssistantMode = "food" | "workout" | "day";
+export type AssistantMode = "food" | "workout" | "day" | "health";
 type FoodOption = Nutrition & { name: string; portion: string };
 type Exercise = { name: string; dose: string; rest: string };
 type Workout = { title: string; minutes: number; steps: Exercise[] };
 type ScheduleLine = { id?: string; version?: string; kind?: "task" | "workout"; title: string; time: string; day: string };
 type Answer = { answer: string; meals?: FoodOption[]; workout?: Workout; plan?: ScheduleLine[]; balance?: { entries: number; remaining: Nutrition }; receipt: Receipt };
 type Memory = { summary: string; weekStart: string | null };
+type AssistantProfile = { context: string; shareWellbeing: boolean };
 
 const scenarios = {
+  health: { label: "Здоровье и привычки", icon: HeartPulse, hint: "Вопрос о здоровье или привычках", example: "Последние дни хуже сплю. Что видно по моим записям?" },
   food: { label: "Что поесть дальше?", icon: ChefHat, hint: "Продукты, предпочтения или что хочется съесть", example: "Дома есть курица, рис и брокколи…" },
   workout: { label: "Составь тренировку", icon: Dumbbell, hint: "Цель, опыт, время, инвентарь и ограничения", example: "30 минут дома, новичок, есть гантели…" },
   day: { label: "Помоги распланировать день", icon: CalendarRange, hint: "Приоритеты и время, когда вы свободны", example: "После 16:00 свободен, главное — подготовить отчёт…" },
@@ -26,7 +28,7 @@ function followUpContext(questions: string[], answer: Answer): string {
   return Array.from([questions.map((question) => question.slice(0, 110)).join(" / "), answer.answer, details].filter(Boolean).join(" / ")).slice(0, 1200).join("");
 }
 
-export function Assistant({ today, ai, initialMode = "food" }: { today: string; ai: boolean; initialMode?: AssistantMode }) {
+export function Assistant({ today, ai, initialMode = "health" }: { today: string; ai: boolean; initialMode?: AssistantMode }) {
   const [mode, setMode] = useState(initialMode);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Answer>();
@@ -54,7 +56,7 @@ export function Assistant({ today, ai, initialMode = "food" }: { today: string; 
   async function ask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = question.trim();
-    if (busy || (answer && !text)) return;
+    if (busy || ((answer || mode === "health") && !text)) return;
     setBusy(true);
     setError("");
     setRejectedReceipt(undefined);
@@ -79,7 +81,7 @@ export function Assistant({ today, ai, initialMode = "food" }: { today: string; 
       <span className="today-stamp"><Sparkles size={25} aria-hidden="true" /></span>
       <div>
         <h1 id="assistant-heading">Ассистент</h1>
-        <p>Питание, тренировки и планы с DeepSeek.</p>
+        <p>Обсудите питание, тренировки, планы и самочувствие.</p>
       </div>
     </div>
 
@@ -91,6 +93,7 @@ export function Assistant({ today, ai, initialMode = "food" }: { today: string; 
         </button>;
       })}
     </div> : <p className="panel">Администратор ещё не подключил DeepSeek.</p>}
+    <AssistantPersonalContext />
 
     {answer && <div className="assistant-result" aria-label="Ответ ассистента">
       <div className="panel assistant-card">
@@ -112,9 +115,11 @@ export function Assistant({ today, ai, initialMode = "food" }: { today: string; 
       <textarea id="assistant-question" name="question" value={question} onChange={(event) => setQuestion(event.currentTarget.value)}
         maxLength={700} rows={3} disabled={busy} placeholder={answer ? "Например, сделай вариант на 20 минут…" : scenario.example}
         aria-describedby="assistant-context-note" autoComplete="off" />
-      <p id="assistant-context-note" className="field-note">По запросу DeepSeek получит короткую сводку из вашего дневника или планов.</p>
+      <p id="assistant-context-note" className="field-note">{mode === "health"
+        ? "Ассистент опирается на записи и ваш личный контекст. Он может помочь заметить закономерности и подготовить вопросы врачу. При внезапных тяжёлых симптомах обращайтесь за срочной помощью."
+        : "По запросу DeepSeek получит короткую сводку из вашего дневника или планов."}</p>
       <div className="assistant-actions">
-        <button type="submit" className="primary" disabled={busy || Boolean(answer && !question.trim())}>
+        <button type="submit" className="primary" disabled={busy || Boolean((answer || mode === "health") && !question.trim())}>
           <Sparkles size={17} aria-hidden="true" />{answer ? "Уточнить ответ" : "Спросить DeepSeek"}
         </button>
         {answer && <button type="button" className="secondary" disabled={busy} onClick={() => { setAnswer(undefined); setQuestions([]); setQuestion(""); setError(""); setRejectedReceipt(undefined); }}>Новый запрос</button>}
@@ -251,6 +256,74 @@ function AssistantPlan({ plan, today }: { plan: ScheduleLine[]; today: string })
     {applied > 0 && <div role="status" className="assistant-actions"><span>Обновлено записей: {applied}.</span><a className="secondary" href="#plans">К планам</a></div>}
     {error && <p role="alert" className="error">{error}</p>}
   </form>;
+}
+
+function AssistantPersonalContext() {
+  const [profile, setProfile] = useState<AssistantProfile>();
+  const [draft, setDraft] = useState<AssistantProfile>();
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api<AssistantProfile>("assistant/profile", { signal: controller.signal }).then((data) => {
+      if (!controller.signal.aborted) { setProfile(data); setDraft(data); }
+    }).catch((issue) => {
+      if (!controller.signal.aborted) setError(message(issue));
+    });
+    return () => controller.abort();
+  }, [retry]);
+
+  async function save(method: "PUT" | "DELETE") {
+    if (!draft || busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await api<AssistantProfile>("assistant/profile", { method, body: method === "PUT" ? draft : undefined });
+      setProfile(updated);
+      setDraft(updated);
+      setConfirm(false);
+      setNotice(method === "PUT" ? "Личный контекст сохранён." : "Личный контекст очищен.");
+    } catch (issue) { setError(message(issue)); }
+    finally { setBusy(false); }
+  }
+
+  return <details className="panel assistant-personal">
+    <summary>Личный контекст ассистента</summary>
+    <div className="assistant-personal-body">
+      <p className="subtle">Укажите цели, привычный распорядок и то, что стоит учитывать в ответах. Эти сведения отправляются DeepSeek вместе с вопросом или общим анализом.</p>
+      {!draft && !error && <p role="status">Загружаем настройки…</p>}
+      {!draft && error && <button className="secondary" type="button" onClick={() => { setError(""); setRetry((value) => value + 1); }}>Повторить</button>}
+      {draft && <form className="assistant-card" onSubmit={(event) => { event.preventDefault(); void save("PUT"); }}>
+        <label htmlFor="assistant-profile-context">Что учесть в ответах</label>
+        <textarea id="assistant-profile-context" name="context" rows={4} maxLength={1000} disabled={busy} value={draft.context}
+          placeholder="Например, плаваю по средам, сменный график, хочу наладить сон…"
+          onChange={(event) => { const context = event.currentTarget.value; setDraft({ ...draft, context }); }} />
+        <label className="checkbox"><input type="checkbox" checked={draft.shareWellbeing} disabled={busy} onChange={(event) => {
+          const shareWellbeing = event.currentTarget.checked;
+          setDraft({ ...draft, shareWellbeing });
+        }} />Добавлять заметки о самочувствии к вопросам о здоровье и общему анализу</label>
+        <div className="assistant-actions">
+          <button type="submit" className="primary" disabled={busy || (profile?.context === draft.context && profile?.shareWellbeing === draft.shareWellbeing)}>
+            {busy ? "Сохраняем…" : "Сохранить контекст"}
+          </button>
+          {(profile?.context || profile?.shareWellbeing) && !confirm && <button type="button" className="secondary" disabled={busy}
+            onClick={() => setConfirm(true)}>Очистить</button>}
+        </div>
+        {confirm && <div className="delete-confirm">
+          <p>Удалить личный контекст и сбросить настройку отправки заметок?</p>
+          <button type="button" className="danger" disabled={busy} onClick={() => void save("DELETE")}>Очистить контекст</button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => setConfirm(false)}>Отмена</button>
+        </div>}
+      </form>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p className="notice" role="status">{notice}</p>}
+    </div>
+  </details>;
 }
 
 function AssistantMemory() {
