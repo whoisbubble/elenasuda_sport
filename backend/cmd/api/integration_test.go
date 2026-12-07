@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,17 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 	if err != nil {
 		t.Fatal("initialize previous release:", err)
 	}
+	activitySchema, err := migrations.ReadFile("migrations/004_coaching.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, string(activitySchema)+`
+		INSERT INTO schema_migrations VALUES ('004_coaching.sql');
+		INSERT INTO activity_notes(account_id,activity_date,body,minutes)
+		VALUES (900,'2026-12-04','Legacy activity',15);
+	`, pgx.QueryExecModeSimpleProtocol); err != nil {
+		t.Fatal("seed legacy activity:", err)
+	}
 	if err := migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +101,16 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 	var retained string
 	if err := db.QueryRow(ctx, "SELECT name FROM meals WHERE account_id=900 AND id=900").Scan(&retained); err != nil || retained != "Legacy meal" {
 		t.Fatalf("migration must retain previous meals: %q, %v", retained, err)
+	}
+
+	var legacyBody, legacyDay string
+	var legacyMinutes int
+	err = db.QueryRow(ctx, `
+		SELECT body,activity_day::text,minutes FROM tracker_items
+		WHERE account_id=900 AND kind='workout' AND done_at IS NOT NULL
+	`).Scan(&legacyBody, &legacyDay, &legacyMinutes)
+	if err != nil || legacyBody != "Legacy activity" || legacyDay != "2026-12-04" || legacyMinutes != 15 {
+		t.Fatalf("migration must preserve legacy activity: %q, %q, %d (%v)", legacyBody, legacyDay, legacyMinutes, err)
 	}
 
 	calls := 0
@@ -169,11 +191,15 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 		} else {
 			data := request.Input[0].Content[0].Text
 			hasFood := strings.Contains(data, "220")
-			hasActivity := strings.Contains(data, "Силовая на ноги") && strings.Contains(data, "42 указанных") && strings.Contains(data, "Тренируюсь трижды")
+			hasActivity := strings.Contains(data, "Силовая на ноги") && strings.Contains(data, "выполнено активностей: 1, указано минут: 42") && strings.Contains(data, "Тренируюсь трижды")
 			if strings.Contains(data, "@example.test") || strings.Contains(data, "Яйца") || (!hasFood && !hasActivity) {
 				return nil, fmt.Errorf("weekly request must only include aggregates")
 			}
-			reply = "Сравнивайте дни, в которые внесены все приёмы пищи."
+			summary := "Есть записи о питании."
+			if hasActivity {
+				summary = "За неделю есть записи о завершённой активности."
+			}
+			reply = fmt.Sprintf(`{"advice":"Сравнивайте дни, в которые внесены все приёмы пищи.","summary":%q}`, summary)
 		}
 		payload := fmt.Sprintf(`{"status":"completed","usage":{"input_tokens":100,"output_tokens":20,"input_tokens_details":{"cached_tokens":30}},"output":[{"type":"message","content":[{"type":"output_text","text":%q}]}]}`, reply)
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(payload))}, nil
@@ -257,10 +283,18 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 
 	// Only the signed-in owner can read or mutate activity and coaching inputs.
 	activityPath := "/api/activity?date=2026-12-05&tz=Asia%2FVladivostok"
-	activityEdit := "/api/activity/1?date=2026-12-05&tz=Asia%2FVladivostok"
-	request("POST", activityPath, `{"body":"Силовая на ноги","minutes":30}`, second.Value, origin, 201)
+	activity := request("POST", activityPath, `{"title":"Тренировка ног","body":"Силовая на ноги","minutes":30}`, second.Value, origin, 201)
+	var newActivity activityNote
+	if err := json.Unmarshal(activity.Body.Bytes(), &newActivity); err != nil || newActivity.ID < 1 || !newActivity.FromDiary {
+		t.Fatalf("activity did not create a completed workout: %s (%v)", activity.Body, err)
+	}
+	activityItem := "/api/activity/" + strconv.FormatInt(newActivity.ID, 10)
+	activityEdit := activityItem + "?date=2026-12-05&tz=Asia%2FVladivostok"
+	if tracked := request("GET", "/api/tracker", "", second.Value, "", 200).Body.String(); !strings.Contains(tracked, "Тренировка ног") || !strings.Contains(tracked, `"done":true`) {
+		t.Fatalf("activity did not appear in workout history: %s", tracked)
+	}
 	request("PUT", activityEdit, `{"body":"Чужие данные","minutes":12}`, session, origin, 404)
-	request("DELETE", "/api/activity/1", "", session, origin, 404)
+	request("DELETE", activityItem, "", session, origin, 404)
 	if body := request("GET", activityPath, "", session, "", 200).Body.String(); strings.Contains(body, "Силовая") {
 		t.Fatal("private activity was exposed")
 	}
@@ -285,7 +319,20 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 	if calls != 4 {
 		t.Fatalf("activity-only week was not analyzed: %d", calls)
 	}
-	request("DELETE", "/api/activity/1", "", second.Value, origin, 204)
+	memoryPath := "/api/assistant/memory"
+	request("GET", memoryPath, "", "", "", 401)
+	if got := request("GET", memoryPath, "", second.Value, "", 200).Body.String(); !strings.Contains(got, "завершённой активности") || !strings.Contains(got, "2026-11-30") {
+		t.Fatalf("weekly analysis did not save its memory: %s", got)
+	}
+	if got := request("GET", memoryPath, "", session, "", 200).Body.String(); !strings.Contains(got, "записи о питании") || strings.Contains(got, "завершённой активности") {
+		t.Fatalf("accounts must have separate assistant memories: %s", got)
+	}
+	request("DELETE", memoryPath, "", second.Value, origin, 200)
+	request("POST", weekURL, "", second.Value, origin, 200)
+	if got := request("GET", memoryPath, "", second.Value, "", 200).Body.String(); !strings.Contains(got, `"summary":""`) || calls != 4 {
+		t.Fatalf("a cached analysis restored cleared memory or triggered a new provider call: %s", got)
+	}
+	request("DELETE", activityItem, "", second.Value, origin, 204)
 	if got := request("GET", weekURL, "", second.Value, "", 200).Body.String(); !strings.Contains(got, `"insight":null`) {
 		t.Fatal("activity change did not invalidate the weekly insight")
 	}
@@ -463,6 +510,7 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 	request("POST", "/api/label", `{"name":"Нечитаемая","image":"data:image/jpeg;base64,/9j/4AAQ"}`, labelUser.Value, origin, 422)
 
 	testTrackerAndPush(t, ctx, a, request, session, second.Value)
+	testPrivateChats(t, ctx, a, request, session, second.Value, labelUser.Value)
 	request("POST", "/api/logout", "", session, origin, 204)
 	request("GET", dayURL, "", session, "", 401)
 	request("POST", "/api/login", credentials, "", origin, 200)
@@ -564,7 +612,19 @@ func testTrackerAndPush(t *testing.T, ctx context.Context, a *app, request func(
 	if err := json.Unmarshal(result.Body.Bytes(), &item); err != nil || item.Day == nil || *item.Day != "2026-12-03" || len(item.Steps) != 1 || !item.Steps[0].Done {
 		t.Fatalf("bad workout round-trip: %s (%v)", result.Body, err)
 	}
-	request("POST", "/api/tracker", workout+fmt.Sprintf(`,"reminder":%q,"done":true}`, old.Format(time.RFC3339)), session, origin, 201)
+	completed := request("POST", "/api/tracker", workout+fmt.Sprintf(`,"reminder":%q,"done":true,"body":"Note to delete"}`, old.Format(time.RFC3339)), session, origin, 201)
+	var completedItem trackerItem
+	if err := json.Unmarshal(completed.Body.Bytes(), &completedItem); err != nil || completedItem.CompletedAt == nil {
+		t.Fatalf("completed workout is missing: %s (%v)", completed.Body, err)
+	}
+	foodActivityPath := "/api/activity?date=" + completedItem.CompletedAt.UTC().Format(time.DateOnly)
+	if got := request("GET", foodActivityPath, "", session, "", 200).Body.String(); !strings.Contains(got, "Note to delete") || !strings.Contains(got, `"fromDiary":false`) {
+		t.Fatalf("completed tracker workout missing from food diary: %s", got)
+	}
+	request("DELETE", "/api/activity/"+completedItem.ID, "", session, origin, 204)
+	if got := request("GET", foodActivityPath, "", session, "", 200).Body.String(); strings.Contains(got, "Note to delete") || !strings.Contains(got, "Private workout") {
+		t.Fatalf("deleting an attached note must preserve the workout: %s", got)
+	}
 	request("POST", "/api/tracker", workout+fmt.Sprintf(`,"reminder":%q}`, old.Format(time.RFC3339)), other, origin, 201)
 
 	calls := 0
@@ -591,9 +651,9 @@ func testTrackerAndPush(t *testing.T, ctx context.Context, a *app, request func(
 	if err := a.db.QueryRow(ctx, "SELECT id FROM accounts WHERE email='a@example.test'").Scan(&owner.ID); err != nil {
 		t.Fatal(err)
 	}
-	weekStart := time.Now().UTC().Truncate(24 * time.Hour)
+	weekStart := completedItem.CompletedAt.UTC().Truncate(24 * time.Hour)
 	workouts, err := a.activityContext(ctx, owner, weekStart)
-	if err != nil || !strings.Contains(workouts, "выполнено тренировок: 1, указано минут: 35") || strings.Contains(workouts, "Private") {
+	if err != nil || !strings.Contains(workouts, "выполнено активностей: 1, указано минут: 35") || strings.Contains(workouts, "Private") {
 		t.Fatalf("weekly context must use only aggregates for workouts: %q (%v)", workouts, err)
 	}
 }

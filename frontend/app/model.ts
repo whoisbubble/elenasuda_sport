@@ -13,7 +13,7 @@ export type FoodTableData = {
   weekEnd: string;
   members: { id: number; name: string; avatarUrl: string; rank: number; days: number; kcal: number; own: boolean; meals: Meal[] }[];
 };
-export type ActivityNote = { id: number; body: string; minutes: number };
+export type ActivityNote = { id: number; title: string; body: string; minutes: number; fromDiary: boolean };
 export type CoachingProfile = {
   aim: "maintain" | "lose" | "gain" | "performance";
   routine: string; age: number; height: number; weight: number;
@@ -38,7 +38,7 @@ export type Insight = { advice: string; receipt: Receipt };
 export type Week = { days: Day[]; insight: Insight | null; hasActivity: boolean };
 export type Usage = {
   total: Receipt; today: number; limit: number; unknown: number;
-  recent: { id: number; kind: "meal" | "week" | "goal"; at: string; receipt: Receipt | null }[];
+  recent: { id: number; kind: "meal" | "week" | "goal" | "assistant"; at: string; receipt: Receipt | null }[];
 };
 export const macros = [
   { key: "protein", label: "Белки", short: "Б" },

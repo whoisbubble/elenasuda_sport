@@ -4,6 +4,13 @@ import { Bell } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, message } from "./model";
 
+type Preferences = { chats: boolean; comments: boolean; reminders: boolean };
+const categories = [
+  ["chats", "Личные сообщения"],
+  ["comments", "Комментарии к моему дневнику"],
+  ["reminders", "Напоминания о делах и тренировках"],
+] as const;
+
 type Ready = { registration: ServiceWorkerRegistration; key: string; enabled: boolean };
 
 export function Notifications() {
@@ -12,6 +19,30 @@ export function Notifications() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [preferences, setPreferences] = useState<Preferences>();
+  const [prefsBusy, setPrefsBusy] = useState(false);
+  const [prefsError, setPrefsError] = useState("");
+  const [prefsRetry, setPrefsRetry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api<Preferences>("push/preferences", { signal: controller.signal }).then((result) => {
+      if (!controller.signal.aborted) setPreferences(result);
+    }).catch((err) => { if (!controller.signal.aborted) setPrefsError(message(err)); });
+    return () => controller.abort();
+  }, [prefsRetry]);
+
+  async function setCategory(key: keyof Preferences, enabled: boolean) {
+    if (!preferences || prefsBusy) return;
+    setPrefsBusy(true);
+    setPrefsError("");
+    try {
+      const updated = await api<Preferences>("push/preferences", { method: "PUT", body: { ...preferences, [key]: enabled } });
+      setPreferences(updated);
+    } catch (err) {
+      setPrefsError(message(err));
+    } finally { setPrefsBusy(false); }
+  }
 
   useEffect(() => {
     const agent = navigator.userAgent;
@@ -68,7 +99,7 @@ export function Notifications() {
 
   return <section className="panel notifications-panel" aria-labelledby="notifications-title">
     <h2 id="notifications-title"><Bell size={20} aria-hidden="true" /> Уведомления</h2>
-    <p>{guidance || "Получайте напоминания о делах и тренировках на этом устройстве, даже когда приложение закрыто."}</p>
+    <p>{guidance || "Включите push на этом устройстве, чтобы получать выбранные уведомления, даже когда приложение закрыто."}</p>
     {ready && <div className="notifications-controls">
       <button type="button" className={ready.enabled ? "secondary" : "primary"} onClick={() => void toggle()} disabled={busy}>
         {ready.enabled ? "Выключить уведомления" : "Включить уведомления"}
@@ -78,5 +109,15 @@ export function Notifications() {
     {!ready && !guidance && !error && <p role="status">Проверяем поддержку уведомлений…</p>}
     {error && <p className="error" role="alert">{error}</p>}
     {!ready && error && <button className="secondary" type="button" onClick={() => { setError(""); setRetry(retry + 1); }}>Повторить</button>}
+    {preferences && <fieldset className="notification-preferences" disabled={prefsBusy}>
+      <legend>Что присылать</legend>
+      {categories.map(([key, label]) => <label key={key} className="checkbox">
+        <input type="checkbox" name={key} checked={preferences[key]} onChange={(event) => void setCategory(key, event.currentTarget.checked)} />
+        {label}
+      </label>)}
+    </fieldset>}
+    {prefsError && <p className="error" role="alert">{prefsError}</p>}
+    {!preferences && prefsError && <button className="secondary" type="button" onClick={() => { setPrefsError(""); setPrefsRetry(prefsRetry + 1); }}>Повторить загрузку настроек</button>}
+    {!preferences && !prefsError && <p role="status">Загружаем виды уведомлений…</p>}
   </section>;
 }

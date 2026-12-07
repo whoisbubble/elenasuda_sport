@@ -77,6 +77,7 @@ button:active:not(:disabled), .primary:active { filter: brightness(.92); }
 .notice { padding: .6rem .85rem; background: #eaf3d9; border-radius: var(--small-radius); color: #2a4421; }
 .main > .notice { margin-bottom: .75rem; }
 .skip { position: fixed; top: .6rem; left: .6rem; transform: translateY(-200%); z-index: 20; background: var(--paper); padding: .65rem; }
+.skip:not(:focus) { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 .skip:focus { transform: none; }
 
 .shell { width: min(100% - 1.5rem, 70rem); margin-inline: auto; }
@@ -541,3 +542,91 @@ h1, h2 { letter-spacing: -.025em; }
 }
 
 .tracker-week { display: inline-block; padding: .5rem .75rem; background: #dcebe6; border: 1px solid #769891; border-radius: .65rem; }
+
+/* Shared spacing and navigation */
+:root { --section-gap: 1.15rem; --bottom-nav: calc(3.75rem + env(safe-area-inset-bottom)); }
+.header-actions, .heading-actions, .today-food-actions { display: flex; gap: .55rem; align-items: center; }
+.header-actions { margin-inline-start: auto; }
+.header-actions a[aria-current] { background: var(--gold); border-color: var(--ink); color: var(--ink); }
+.header-assistant { padding-inline: .62rem; }
+.header-assistant span { font-size: .82rem; }
+.heading-actions, .today-food-actions { flex-wrap: wrap; }
+.today-food > .today-food-actions { flex: 0 1 auto; }
+.site-nav a { position: relative; }
+.nav-unread {
+  position: absolute; inset-block-start: .16rem; inset-inline-end: .12rem;
+  display: grid; place-items: center; min-width: 1.05rem; min-height: 1.05rem; padding-inline: .13rem;
+  color: #fff; background: var(--violet-dark); border: 1px solid var(--paper); border-radius: 1rem;
+  font-size: .63rem; font-weight: 800; line-height: 1;
+}
+.meal-group + .meal-group { margin-top: .75rem; }
+.day-layout, .weekly-layout, .settings-layout, .weekly-aside { gap: var(--section-gap); }
+.activity-log > *, .notifications-panel > * { scroll-margin-block: .75rem; }
+.activity-log .activity-entries { margin-top: .75rem; }
+.activity-form > label + label { margin-top: 0; }
+.activity-entries .entry { gap: .6rem; padding-block: .7rem; }
+.activity-entries .entry small { margin-top: .25rem; overflow-wrap: anywhere; }
+.activity-log > .tracker-link { margin-top: .45rem; }
+.editor-form > .editor-actions { padding-block-start: .4rem; }
+.tracker-editor .tracker-reminder { grid-column: 1 / -1; }
+
+/* Plans and workout calendar */
+.task-columns, .workout-board { display: grid; gap: var(--section-gap); align-items: start; margin-top: var(--section-gap); }
+.planner-group {
+  min-width: 0; padding: 1rem; background: var(--paper);
+  border: var(--card-border); box-shadow: var(--card-shadow); border-radius: var(--panel-radius);
+}
+.planner-group-head { display: flex; align-items: center; justify-content: space-between; gap: .55rem; }
+.planner-group-head > span {
+  display: grid; place-items: center; min-width: 1.8rem; min-height: 1.8rem; padding-inline: .35rem;
+  border: 1px solid var(--line); border-radius: .55rem; background: var(--violet-quiet); font-size: .8rem; font-weight: 800;
+}
+.planner-group:has(#group-overdue) .planner-group-head { color: var(--error); }
+.planner-group:has(#group-current) .planner-group-head > span { background: var(--gold); border-color: var(--ink); }
+.tracker-list, .tracker-list-wide { gap: .75rem; }
+.tracker-card { padding: .8rem; background: var(--paper); }
+.tracker-card-actions { display: flex; flex-wrap: wrap; gap: .5rem; border-top: 1px solid var(--line); margin-top: .65rem; padding-top: .45rem; }
+.tracker-card-actions:empty { display: none; }
+.tracker-card-actions button { padding-inline: .6rem; font-size: .83rem; }
+.tracker-steps progress { display: block; width: 100%; height: .75rem; accent-color: var(--violet); margin-block: .1rem .55rem; }
+.tracker-result { margin-top: var(--section-gap); }
+.confirmation { padding: 1.25rem 1rem max(1.25rem, env(safe-area-inset-bottom)); }
+.confirmation > p { margin-top: .45rem; overflow-wrap: anywhere; }
+.workout-next { display: flex; align-items: center; gap: .75rem; padding: 1rem; border: var(--card-border); border-radius: var(--panel-radius); background: #dcebe6; box-shadow: var(--card-shadow); }
+.workout-next p { margin-top: .25rem; overflow-wrap: anywhere; }
+.workout-week-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .55rem; text-align: center; }
+.workout-week-head p { color: var(--muted); font-size: .85rem; margin-top: .25rem; }
+.training-days { display: grid; align-items: start; gap: .6rem; list-style: none; padding: 0; margin: .95rem 0 0; }
+.training-days > li { min-width: 0; border: 1px solid var(--line); border-radius: .75rem; padding: .45rem; }
+.training-days > li[aria-current] { border-color: var(--ink); background: #f9e9bd; }
+.training-day-head { display: flex; align-items: center; justify-content: space-between; gap: .55rem; }
+.training-day-head time { display: flex; align-items: baseline; gap: .4rem; padding-inline-start: .4rem; text-transform: capitalize; }
+.training-day-head time strong { min-width: 2ch; }
+.training-days .tracker-list { margin-top: .45rem; }
+@media (min-width: 800px) {
+  .task-columns, .training-days { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
+  .site-nav a { padding-inline: .65rem; }
+}
+@media (max-width: 970px) {
+  .site-nav {
+    position: fixed; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .12rem;
+    border-top: 1px solid var(--ink); padding: .3rem max(.3rem, env(safe-area-inset-right)) max(.3rem, env(safe-area-inset-bottom)) max(.3rem, env(safe-area-inset-left));
+  }
+  .site-nav a { flex-direction: column; min-height: 50px; padding: .25rem .1rem; gap: .12rem; font-size: .72rem; }
+  .main { padding-bottom: calc(var(--bottom-nav) + 1.5rem); }
+  html { scroll-padding-bottom: calc(var(--bottom-nav) + .75rem); }
+}
+@media (max-width: 420px) {
+  .header-layout { gap: .4rem; }
+  .header-assistant { min-width: 44px; gap: .28rem; }
+  .header-actions { gap: .3rem; }
+  .brand { font-size: 1.3rem; gap: .4rem; }
+  .planner-group { padding: .75rem; }
+}
+@media (max-width: 359px) {
+  .site-nav a { font-size: .65rem; }
+  .food-nav a { font-size: .66rem; }
+  .header-assistant span { font-size: .72rem; }
+}

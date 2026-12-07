@@ -17,27 +17,29 @@ type trackerStep struct {
 }
 
 type trackerInput struct {
-	Kind     string        `json:"kind"`
-	Title    string        `json:"title"`
-	Body     string        `json:"body"`
-	Day      *string       `json:"day"`
-	Reminder *time.Time    `json:"reminder"`
-	Done     bool          `json:"done"`
-	Minutes  int           `json:"minutes"`
-	Steps    []trackerStep `json:"steps"`
+	Kind        string        `json:"kind"`
+	Title       string        `json:"title"`
+	Body        string        `json:"body"`
+	Day         *string       `json:"day"`
+	PlannedTime *string       `json:"plannedTime"`
+	Reminder    *time.Time    `json:"reminder"`
+	Done        bool          `json:"done"`
+	Minutes     int           `json:"minutes"`
+	Steps       []trackerStep `json:"steps"`
 }
 
 type trackerItem struct {
+	ActivityDay *string    `json:"activityDay"`
 	CompletedAt *time.Time `json:"completedAt"`
 	ID          string     `json:"id"`
 	trackerInput
 }
 
-const trackerFields = "id::text, kind, title, body, to_char(scheduled_day,'YYYY-MM-DD'), remind_at, done_at IS NOT NULL, minutes, steps, done_at"
+const trackerFields = "id::text, kind, title, body, to_char(scheduled_day,'YYYY-MM-DD'), remind_at, done_at IS NOT NULL, minutes, steps, done_at, to_char(planned_time,'HH24:MI'), to_char(activity_day,'YYYY-MM-DD')"
 
 func readTracker(row interface{ Scan(...any) error }) (trackerItem, error) {
 	var item trackerItem
-	err := row.Scan(&item.ID, &item.Kind, &item.Title, &item.Body, &item.Day, &item.Reminder, &item.Done, &item.Minutes, &item.Steps, &item.CompletedAt)
+	err := row.Scan(&item.ID, &item.Kind, &item.Title, &item.Body, &item.Day, &item.Reminder, &item.Done, &item.Minutes, &item.Steps, &item.CompletedAt, &item.PlannedTime, &item.ActivityDay)
 	return item, err
 }
 
@@ -82,6 +84,11 @@ func (input *trackerInput) valid() bool {
 	if input.Reminder != nil && (input.Reminder.Year() < 2000 || input.Reminder.Year() > 2101) {
 		return false
 	}
+	if input.PlannedTime != nil {
+		if _, err := time.Parse("15:04", *input.PlannedTime); len(*input.PlannedTime) != 5 || err != nil || input.Day == nil {
+			return false
+		}
+	}
 	if input.Kind == "note" && (input.Day != nil || input.Reminder != nil || input.Done) {
 		return false
 	}
@@ -111,9 +118,9 @@ func (a *app) saveTracker(w http.ResponseWriter, r *http.Request, user account) 
 		fail(w, 400, "Проверьте название, дату и поля записи.")
 		return
 	}
-	args := []any{user.ID, input.Kind, input.Title, input.Body, input.Day, input.Reminder, input.Done, input.Minutes, input.Steps}
-	query := `INSERT INTO tracker_items (account_id,kind,title,body,scheduled_day,remind_at,done_at,minutes,steps)
-		VALUES ($1,$2,$3,$4,$5::text::date,$6,CASE WHEN $7 THEN now() END,$8,$9)`
+	args := []any{user.ID, input.Kind, input.Title, input.Body, input.Day, input.Reminder, input.Done, input.Minutes, input.Steps, input.PlannedTime}
+	query := `INSERT INTO tracker_items (account_id,kind,title,body,scheduled_day,remind_at,done_at,minutes,steps,planned_time)
+		VALUES ($1,$2,$3,$4,$5::text::date,$6,CASE WHEN $7 THEN now() END,$8,$9,$10::text::time)`
 	status := http.StatusCreated
 	if r.Method == http.MethodPut {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -122,9 +129,9 @@ func (a *app) saveTracker(w http.ResponseWriter, r *http.Request, user account) 
 			return
 		}
 		query = `UPDATE tracker_items SET title=$3,body=$4,scheduled_day=$5::text::date,remind_at=$6,
-			done_at=CASE WHEN $7 THEN coalesce(done_at,now()) END,minutes=$8,steps=$9,updated_at=now(),
+			done_at=CASE WHEN $7 THEN coalesce(done_at,now()) END,minutes=$8,steps=$9,planned_time=$10::text::time,updated_at=now(),
 			reminder_version=reminder_version+CASE WHEN remind_at IS DISTINCT FROM $6 THEN 1 ELSE 0 END
-			WHERE account_id=$1 AND kind=$2 AND id=$10`
+			WHERE account_id=$1 AND kind=$2 AND id=$11`
 		args = append(args, id)
 		status = http.StatusOK
 	}

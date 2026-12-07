@@ -1,17 +1,21 @@
 "use client";
 
-import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, MessageCircle } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
 import { Avatar } from "./profile";
 import { CommentThread } from "./comment-thread";
 import { api, kinds, macros, message, number, query, readable, shift, timeFormat, type FoodTableData } from "./model";
 
-export function FoodTable({ initialDate }: { initialDate: string }) {
+export function FoodTable({ initialDate, threadTarget }: { initialDate: string; threadTarget?: string | null }) {
+  const match = /^(\d+)(?:\/(\d+))?$/.exec(threadTarget ?? "");
+  const targetMember = match ? Number(match[1]) : undefined;
+  const targetComment = match?.[2];
   const [date, setDate] = useState(initialDate);
   const [data, setData] = useState<FoodTableData>();
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
-  const [expanded, setExpanded] = useState<number>();
+  const [expanded, setExpanded] = useState<number | undefined>(targetMember);
+  useEffect(() => { setExpanded(targetMember); }, [targetMember, targetComment]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -81,7 +85,10 @@ export function FoodTable({ initialDate }: { initialDate: string }) {
                     <span><strong>{number.format(meal.kcal)} ккал</strong><small>{macros.map(({key, short}) => short + " " + number.format(meal[key])).join(" · ")}</small></span>
                   </li>)}
                 </ul>}
-                {expanded === member.id && <CommentThread memberID={member.id} />}
+                {expanded === member.id && <>
+                  {!member.own && <a className="secondary table-chat-link" href={"#chats/" + member.id}><MessageCircle size={17} aria-hidden="true" />Написать</a>}
+                  <CommentThread memberID={member.id} focusComment={targetMember === member.id ? targetComment : undefined} />
+                </>}
               </td>
             </tr>
           </Fragment>)}

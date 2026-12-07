@@ -127,6 +127,9 @@ func (a *app) remind(ctx context.Context) {
 		if err := a.deliverReminders(ctx, client); err != nil && ctx.Err() == nil {
 			slog.Warn("process reminders", "error", err)
 		}
+		if err := a.deliverSocialPush(ctx, client); err != nil && ctx.Err() == nil {
+			slog.Warn("process social notifications", "error", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -141,6 +144,7 @@ func (a *app) deliverReminders(ctx context.Context, client webpush.HTTPClient) e
 		JOIN push_subscriptions p ON p.session_token=s.token
 		LEFT JOIN push_deliveries d ON d.subscription_id=p.id AND d.item_id=t.id
 		WHERE t.done_at IS NULL AND t.remind_at BETWEEN now()-interval '6 hours' AND now()
+		AND NOT EXISTS (SELECT 1 FROM push_preferences pref WHERE pref.account_id=t.account_id AND NOT pref.reminders)
 		AND (d.version IS DISTINCT FROM t.reminder_version OR (NOT d.finished AND d.attempts<4 AND d.next_attempt<=now()))
 		ORDER BY t.remind_at,t.id,p.id LIMIT 20`)
 	if err != nil {
@@ -171,6 +175,7 @@ func (a *app) deliverReminder(ctx context.Context, client webpush.HTTPClient, d 
 		SELECT p.id,t.id,t.reminder_version FROM tracker_items t JOIN sessions s ON s.account_id=t.account_id AND s.expires_at>now()
 		JOIN push_subscriptions p ON p.session_token=s.token
 		WHERE p.id=$1 AND t.id=$2 AND t.reminder_version=$3 AND t.done_at IS NULL AND t.remind_at<=now()
+		AND NOT EXISTS (SELECT 1 FROM push_preferences pref WHERE pref.account_id=t.account_id AND NOT pref.reminders)
 		ON CONFLICT (subscription_id,item_id) DO UPDATE SET version=excluded.version,
 		attempts=CASE WHEN push_deliveries.version=excluded.version THEN push_deliveries.attempts+1 ELSE 1 END,
 		finished=false,next_attempt=now()+interval '1 minute'
@@ -184,24 +189,31 @@ func (a *app) deliverReminder(ctx context.Context, client webpush.HTTPClient, d 
 		target, body = "/#workouts", "На это время запланирована тренировка."
 	}
 	payload, _ := json.Marshal(map[string]string{"title": "Как жизнь?", "body": body, "url": target, "tag": "tracker-" + strconv.FormatInt(d.itemID, 10)})
-	status := 0
-	if pushEndpoint(d.sub.Endpoint) {
-		res, sendErr := webpush.SendNotificationWithContext(ctx, payload, &d.sub, &webpush.Options{
-			HTTPClient: client, Subscriber: strings.Replace(a.origin, "http://", "https://", 1), VAPIDPublicKey: a.push.public,
-			VAPIDPrivateKey: a.push.private, TTL: 1800, Urgency: webpush.UrgencyNormal,
-		})
-		if sendErr == nil {
-			status = res.StatusCode
-			res.Body.Close()
-		}
-	} else {
-		status = http.StatusGone
-	}
+	status := a.sendWebPush(ctx, client, &d.sub, payload)
 	switch {
 	case status == http.StatusNotFound || status == http.StatusGone:
 		_, err = a.db.Exec(ctx, "DELETE FROM push_subscriptions WHERE id=$1", d.subID)
-	case status >= 200 && status < 300 || status >= 400 && status < 500 && status != 429 && status != 408:
+	case pushFinished(status):
 		_, err = a.db.Exec(ctx, "UPDATE push_deliveries SET finished=true WHERE subscription_id=$1 AND item_id=$2 AND version=$3", d.subID, d.itemID, d.version)
 	}
 	return err
+}
+
+func (a *app) sendWebPush(ctx context.Context, client webpush.HTTPClient, sub *webpush.Subscription, payload []byte) int {
+	if !pushEndpoint(sub.Endpoint) {
+		return http.StatusGone
+	}
+	res, err := webpush.SendNotificationWithContext(ctx, payload, sub, &webpush.Options{
+		HTTPClient: client, Subscriber: strings.Replace(a.origin, "http://", "https://", 1), VAPIDPublicKey: a.push.public,
+		VAPIDPrivateKey: a.push.private, TTL: 1800, Urgency: webpush.UrgencyNormal,
+	})
+	if err != nil {
+		return 0
+	}
+	res.Body.Close()
+	return res.StatusCode
+}
+
+func pushFinished(status int) bool {
+	return status >= 200 && status < 300 || status >= 400 && status < 500 && status != 429 && status != 408
 }

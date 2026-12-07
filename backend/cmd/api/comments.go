@@ -161,8 +161,14 @@ func (a *app) addComment(w http.ResponseWriter, r *http.Request, user account) {
 		if byAuthor >= commentsPerAuthor || forThread >= commentsPerThread {
 			return errCommentLimit
 		}
-		_, err := tx.Exec(ctx, "INSERT INTO comments(recipient_id,author_id,created_at,body) VALUES($1,$2,$3,$4)", target, user.ID, now, input.Body)
-		return err
+		var comment int64
+		if err := tx.QueryRow(ctx, "INSERT INTO comments(recipient_id,author_id,created_at,body) VALUES($1,$2,$3,$4) RETURNING id", target, user.ID, now, input.Body).Scan(&comment); err != nil {
+			return err
+		}
+		if target == user.ID {
+			return nil
+		}
+		return enqueueSocialPush(ctx, tx, target, nil, &comment)
 	})
 	switch {
 	case errors.Is(err, errPrivateThread):

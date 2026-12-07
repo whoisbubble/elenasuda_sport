@@ -1,8 +1,10 @@
 "use client";
 
-import { BookOpen, CalendarDays, ChartNoAxesColumn, ClipboardList, Dumbbell, ChevronLeft, ChevronRight, CirclePlus, Coffee, Cookie, Moon, Plus, UserRound, Sun, UsersRound, Utensils } from "lucide-react";
+import { BookOpen, CalendarDays, ChartNoAxesColumn, ClipboardList, Dumbbell, ChevronLeft, ChevronRight, CirclePlus, Coffee, Cookie, Moon, Plus, MessageCircle, Sparkles, UserRound, Sun, UsersRound, Utensils } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
 import { ActivityLog } from "./activity";
+import { Assistant } from "./assistant";
+import { Chats, useChatUnread } from "./chats";
 import { Brand } from "./auth";
 import { FoodTable } from "./food-table";
 import { MealEditor, type Editor } from "./meal-editor";
@@ -24,13 +26,15 @@ const pages = [
   { id: "plans", label: "Планы", icon: ClipboardList },
   { id: "workouts", label: "Тренировки", icon: Dumbbell },
   { id: "diary", label: "Еда", icon: Utensils },
-  { id: "settings", label: "Профиль", icon: UserRound },
+  { id: "chats", label: "Чаты", icon: MessageCircle },
 ] as const;
-type Page = typeof pages[number]["id"] | typeof foodPages[number]["id"];
+type Page = typeof pages[number]["id"] | typeof foodPages[number]["id"] | "assistant" | "settings";
 const dayNames = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 
 export function Diary({ user }: { user: User }) {
-  const [page, setPage] = useState<Page>("today");
+  const [location, setLocation] = useState<{ page: Page; target: string }>({ page: "today", target: "" });
+  const { page, target } = location;
+  const { unread, refreshUnread } = useChatUnread();
   const [today, setToday] = useState("");
   const [date, setDate] = useState("");
   const [targets, setTargets] = useState(user.goals);
@@ -46,10 +50,11 @@ export function Diary({ user }: { user: User }) {
     const timer = window.setInterval(refreshDay, 30_000);
     window.addEventListener("focus", refreshDay);
     function followHash() {
-      const current = window.location.hash.slice(1);
+      const [current, ...rest] = window.location.hash.slice(1).split("/");
       const item = [...pages, ...foodPages].find(({ id }) => id === current);
-      setPage(item?.id ?? "today");
-      if (item?.id !== "diary") setNotice("");
+      const page = current === "settings" || current === "assistant" ? current : item?.id ?? "today";
+      setLocation({ page, target: rest.join("/") });
+      if (page !== "diary") setNotice("");
     }
     followHash();
     const onHashChange = () => { followHash(); window.scrollTo(0, 0); };
@@ -83,8 +88,17 @@ export function Diary({ user }: { user: User }) {
         <nav className="site-nav" aria-label="Основные разделы">
           {pages.map(({id, icon: Icon, label}) => <a key={id} href={"#" + id} aria-current={(page === id || (id === "diary" && food)) ? "page" : undefined}>
             <Icon size={19} aria-hidden="true" /><span>{label}</span>
+            {id === "chats" && unread > 0 && <span className="nav-unread"><span className="sr-only">Непрочитанных: </span>{unread > 99 ? "99+" : unread}</span>}
           </a>)}
         </nav>
+        <div className="header-actions">
+          <a className="header-assistant secondary" href="#assistant" aria-current={page === "assistant" ? "page" : undefined} aria-label="Ассистент">
+            <Sparkles size={19} aria-hidden="true" /><span>Ассистент</span>
+          </a>
+          <a className="icon-button" href="#settings" aria-current={page === "settings" ? "page" : undefined} aria-label="Профиль" title="Профиль">
+            <UserRound size={20} aria-hidden="true" />
+          </a>
+        </div>
       </div>
     </header>
     <main className="shell main" id="content" tabIndex={-1}>
@@ -92,11 +106,14 @@ export function Diary({ user }: { user: User }) {
         <a key={id} href={"#" + id} aria-current={page === id ? "page" : undefined}><Icon size={17} aria-hidden="true" />{label}</a>)}</nav>}
       {notice && <p className="notice" role="status">{notice}</p>}
       {date === "" ? <p role="status">Открываем ежедневник…</p> :
-        page === "today" || page === "plans" || page === "workouts" ? <Tracker key={page} section={page} today={today} onFood={() => { setDate(today); setEditor({}); window.location.hash = "diary"; }} /> :
+        page === "today" || page === "plans" || page === "workouts" ? <Tracker key={page + "/" + target} section={page} today={today} openHistory={page === "workouts" && target === "history"} onFood={() => { setDate(today); setEditor({}); window.location.hash = "diary"; }} /> :
         page === "diary" ? <DayView date={date} today={today} goals={targets} reload={reload} onDate={setDate} onEditor={setEditor} onEaten={() => saved(date, "Блюдо перенесено в дневник.")} /> :
         page === "week" ? <Weekly initialDate={date} goals={targets} ai={user.ai} /> :
         page === "recipes" ? <Recipes ai={user.ai} onPlan={(preset) => setEditor({ preset, planned: true })} /> :
-        page === "table" ? <FoodTable initialDate={date} /> :
+        page === "table" ? <FoodTable initialDate={date} threadTarget={target} /> :
+        page === "chats" ? <Chats peerID={target} onUnreadChange={refreshUnread} /> :
+        page === "assistant" ? <Assistant key={target} today={today} ai={user.ai}
+          initialMode={target === "workout" || target === "day" ? target : "food"} /> :
         <Settings user={{ ...user, goals: targets }} onGoals={setTargets} />}
     </main>
     {editor && <MealEditor entry={editor} date={date} ai={user.ai} onClose={() => setEditor(null)} onSaved={saved} />}
@@ -131,7 +148,10 @@ function DayView({date, today, goals, reload, onDate, onEditor, onEaten}: {
   return <>
     <div className="page-heading">
       <div><p className="date-line">{readable(date)}<span> / </span>{localDate(date).getFullYear()}</p><h1 className="diary-date-title">{dateTitle}</h1></div>
-      <button className="primary" type="button" onClick={() => onEditor({})}><Plus size={20} aria-hidden="true" /> Добавить еду</button>
+      <div className="heading-actions">
+        <a className="secondary" href="#assistant/food"><Sparkles size={18} aria-hidden="true" />Что поесть?</a>
+        <button className="primary" type="button" onClick={() => onEditor({})}><Plus size={20} aria-hidden="true" /> Добавить еду</button>
+      </div>
     </div>
     <div className="calendar" aria-label="Дни недели">
       <button className="icon-button" type="button" aria-label="Предыдущий день" disabled={date <= "2000-01-01"} onClick={() => onDate(shift(date, -1))}><ChevronLeft size={20} aria-hidden="true" /></button>

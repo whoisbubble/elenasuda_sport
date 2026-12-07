@@ -100,7 +100,7 @@ export function Weekly({initialDate, goals, ai}: {initialDate: string; goals: Nu
   </>;
 }
 
-const usageLabels = {meal:"Оценка порции",week:"Анализ недели",goal:"Совет по норме"};
+const usageLabels = {meal:"Оценка порции",week:"Анализ недели",goal:"Совет по норме",assistant:"Ассистент"};
 const targetLimits = { kcal: 10000, protein: 1000, fat: 1000, carbs: 2000 };
 
 export function Settings({ user, onGoals }: { user: User; onGoals: (goals: Nutrition) => void }) {

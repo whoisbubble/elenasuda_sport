@@ -10,7 +10,7 @@ type Thread = { clearsAt: string; comments: Comment[] };
 const postedAt = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const weeklyCutoff = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "Asia/Vladivostok" });
 
-export function CommentThread({ memberID }: { memberID: number }) {
+export function CommentThread({ memberID, focusComment }: { memberID: number; focusComment?: string }) {
   const [thread, setThread] = useState<Thread>();
   const [draft, setDraft] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -41,6 +41,14 @@ export function CommentThread({ memberID }: { memberID: number }) {
     }, Math.max(5000, remaining + 1000));
     return () => window.clearTimeout(timer);
   }, [thread]);
+
+  const focusedExists = !focusComment || thread?.comments.some((item) => String(item.id) === focusComment);
+  useEffect(() => {
+    if (!focusComment || !focusedExists) return;
+    const comment = document.getElementById("comment-" + focusComment);
+    comment?.scrollIntoView({ block: "nearest" });
+    comment?.focus({ preventScroll: true });
+  }, [focusComment, focusedExists]);
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -84,9 +92,11 @@ export function CommentThread({ memberID }: { memberID: number }) {
       <button type="button" className="secondary" onClick={() => { setLoadError(""); reload((value) => value + 1); }}>Повторить</button>
     </>}
     {thread && !loadError && <>
+      {!focusedExists && <p className="subtle" role="status">Комментарий уже недоступен.</p>}
       {thread.comments.length === 0 ? <p className="subtle">На этой неделе комментариев пока нет.</p> :
         <ol className="comment-list">
-          {thread.comments.map((item) => <li key={item.id}>
+          {thread.comments.map((item) => <li key={item.id} id={"comment-" + item.id} tabIndex={String(item.id) === focusComment ? -1 : undefined}
+            className={String(item.id) === focusComment ? "comment-highlight" : undefined}>
             <div className="comment-meta">
               <strong>{item.author}</strong><time dateTime={item.createdAt}>{postedAt.format(new Date(item.createdAt))}</time>
               {item.canDelete && <button className="icon-button" type="button" aria-label={"Удалить комментарий от " + item.author}
