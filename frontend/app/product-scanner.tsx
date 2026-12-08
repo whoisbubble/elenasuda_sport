@@ -16,6 +16,7 @@ type Product = Nutrition & {
   note?: string;
   receipt?: Receipt;
 };
+type PartialLabel = { status: "partial"; name: string; basis: "" | "100g" | "100ml"; note: string; receipt: Receipt };
 type Matches = { items: Product[]; similar: boolean };
 
 function attribution(product: Product): Source | undefined {
@@ -28,7 +29,7 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
   ai: boolean;
   onBusy: (busy: boolean) => void;
   onApply: (portion: Portion, note: string, source?: Source) => void;
-  onDescribe: (name: string) => void;
+  onDescribe: (description: string, search: boolean) => void;
 }) {
   const [live, setLive] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
@@ -37,11 +38,13 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
   const [matches, setMatches] = useState<Matches>();
   const [product, setProduct] = useState<Product>();
   const [labelReceipt, setLabelReceipt] = useState<Receipt>();
+  const [partial, setPartial] = useState<PartialLabel>();
   const [amount, setAmount] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
 
   function select(result: Product) {
+    setPartial(undefined);
     setProduct(result);
     setMatches(undefined);
     setAmount("");
@@ -66,6 +69,7 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
   }
 
   async function find(raw: string | File = code) {
+    setPartial(undefined);
     await run(typeof raw === "string" ? "Ищем по коду…" : "Читаем код с фото…", async () => {
       let digits: string | undefined;
       if (typeof raw === "string") {
@@ -90,11 +94,17 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
   }
 
   async function readLabel(file: File) {
+    setPartial(undefined);
     await run("Читаем таблицу КБЖУ…", async () => {
       const image = await preparePhoto(file, "label");
-      const result = await api<Product>("label", { method:"POST", body:{ image, name:query.trim() } });
+      const result = await api<Product | PartialLabel>("label", { method:"POST", body:{ image, name:query.trim() } });
       setLabelReceipt(result.receipt);
-      select(result);
+      if ("status" in result) {
+        setPartial(result);
+        if (result.name) setQuery(result.name);
+      } else {
+        select(result);
+      }
     });
   }
 
@@ -136,7 +146,7 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
     {showSearch && <div className="catalog-fallback">
       <div className="inline-fields">
         <label>Название и бренд<input name="product-name" value={query} maxLength={100} placeholder="Например, сайра Вкусные консервы…"
-          onChange={(event) => { setQuery(event.target.value);setMatches(undefined);setError(""); }}
+          onChange={(event) => { setQuery(event.target.value);setPartial(undefined);setMatches(undefined);setError(""); }}
           onKeyDown={(event) => {if (event.key === "Enter") {event.preventDefault();if (query.trim().length >= 2) void search();}}} /></label>
         <button className="secondary" type="button" disabled={query.trim().length < 2} onClick={() => void search()}><Search size={16} aria-hidden="true" /> Искать</button>
       </div>
@@ -153,6 +163,7 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
           </li>)}
         </ul>
       </>}
+      {partial && <p role="status">{partial.note}</p>}
       {ai && !product && <div className="catalog-label">
         <p className="field-note">Если товара нет, сфотографируй таблицу КБЖУ на 100 г или 100 мл.</p>
         <label className="upload"><Camera size={18} aria-hidden="true" /> Фото таблицы КБЖУ
@@ -162,7 +173,13 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
             if (file) void readLabel(file);
           }} />
         </label>
-        <button type="button" className="link" onClick={() => onDescribe(query.trim())}>
+        {query.trim() && <button type="button" className="secondary" onClick={() => {
+          const basis = partial?.basis === "100ml" ? "100 мл" : partial?.basis === "100g" ? "100 г" : "100 г или 100 мл по упаковке";
+          const prefix = query.trim() + ". Расчёт на " + basis + ". ";
+          const detail = partial ? "На этикетке: " + partial.note : "";
+          onDescribe(Array.from(prefix + detail).slice(0, 400).join(""), true);
+        }}><Search size={16} aria-hidden="true" /> Поиск КБЖУ в интернете с DeepSeek</button>}
+        <button type="button" className="link" onClick={() => onDescribe(query.trim(), false)}>
           <Sparkles size={16} aria-hidden="true" /> Оценить по описанию
         </button>
       </div>}

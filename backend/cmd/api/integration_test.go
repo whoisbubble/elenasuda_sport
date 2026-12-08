@@ -176,7 +176,9 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 			if len(parts) != 2 || parts[1].Type != "input_image" || len(request.Tools) != 0 {
 				return nil, fmt.Errorf("label must use photo only without external search")
 			}
-			if strings.Contains(parts[0].Text, "Нечитаемая") {
+			if strings.Contains(parts[0].Text, "Частичная") {
+				reply = `{"status":"partial","name":"Кефир","basis":"100ml","note":"На 100 мл видно 3 г белка."}`
+			} else if strings.Contains(parts[0].Text, "Нечитаемая") {
 				reply = `{"status":"clarify","note":"Пересними нижнюю строку с углеводами."}`
 			} else {
 				reply = `{"status":"ok","item":{"name":"Напиток","basis":"100ml","quantity":100,"source":"label","energy":167.36,"energyUnit":"kj","protein":0,"fat":0,"carbs":10},"note":"Значения на 100 мл."}`
@@ -508,6 +510,14 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 		t.Fatalf("label did not convert kJ to kcal: %s", body)
 	}
 	request("POST", "/api/label", `{"name":"Нечитаемая","image":"data:image/jpeg;base64,/9j/4AAQ"}`, labelUser.Value, origin, 422)
+	// Allow one additional billed fixture after the existing quota checks.
+	a.aiPerUser++
+	a.aiGlobal++
+	partial := request("POST", "/api/label", `{"name":"Частичная","image":"data:image/jpeg;base64,/9j/4AAQ"}`, labelUser.Value, origin, 200)
+	var partialData map[string]any
+	if err := json.Unmarshal(partial.Body.Bytes(), &partialData); err != nil || partialData["status"] != "partial" || partialData["note"] != "На 100 мл видно 3 г белка." || partialData["name"] != "Кефир" || partialData["receipt"] == nil || partialData["kcal"] != nil {
+		t.Fatalf("incomplete label lost its evidence or fabricated totals: %s", partial.Body)
+	}
 
 	testTrackerAndPush(t, ctx, a, request, session, second.Value)
 	testHealthLog(t, ctx, a, request, session, second.Value)

@@ -251,5 +251,5 @@ func (a *app) coachingSnapshot(ctx context.Context, user account, start time.Tim
 		prompt += "\nАктивность по дням:\n" + activities
 	}
 	digest := sha256.Sum256([]byte(prompt))
-	return prompt, fmt.Sprintf("v2:%x", digest), activities != "", nil
+	return prompt, fmt.Sprintf("v3:%x", digest), activities != "", nil
 }

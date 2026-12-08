@@ -110,9 +110,9 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
       setValues(fields(result));
       setProductNote(undefined);
       setReceipt(result.receipt);
-      setNote(result.note);
+      setNote(search && !result.sources?.length ? [result.note, "Поиск не вернул ссылку на товар. Цифры приблизительные."].filter(Boolean).join(" ") : result.note);
       setItems(result.items ?? []);
-      setSources(result.sources);
+      setSources(result.sources ?? []);
       if (window.matchMedia("(pointer: fine)").matches) titleField.current?.focus();
     } catch (error) {
       setEstimateError(message(error));
@@ -178,8 +178,11 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
       {!entry.meal && !entry.preset && <RecentMeals disabled={!!pending} onUse={(portion) => {
         setValues(fields(portion)); setProductNote(undefined); clearEstimate();
       }} />}
-      {!entry.preset && <ProductScanner ai={ai} disabled={!!pending} onDescribe={(name) => {
-        if (name) setDescription((current) => current.trim() ? current : name);
+      {!entry.preset && <ProductScanner ai={ai} disabled={!!pending} onDescribe={(text, webSearch) => {
+        if (text) setDescription(text);
+        if (webSearch) setImage("");
+        setSearch(webSearch);
+        clearEstimate();
         descriptionField.current?.focus();
       }} onBusy={(busy) => setPending(busy ? "scan" : null)} onApply={(portion, text, source) => {
         setValues(fields(portion)); setProductNote({ text, source }); clearEstimate();
@@ -187,6 +190,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
       {ai && <fieldset className="estimate-box" disabled={!!pending}>
         <legend><ScanLine size={17} aria-hidden="true" /> Оценка DeepSeek</legend>
         <label>Описание порции<textarea ref={descriptionField} name="description" rows={2} maxLength={400} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Например, 3 варёных яйца или 200 г йогурта с названием бренда…" /></label>
+        <p className="field-note">Можно просто сфотографировать тарелку. Получишь примерную порцию и сможешь поправить цифры перед сохранением.</p>
         <label className="upload">
           <Camera size={19} aria-hidden="true" />
           <span>{image ? "Заменить фото" : "Добавить фото"}</span>
@@ -201,7 +205,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
         {photoError && <p className="error" role="alert">{photoError}</p>}
         <label className="checkbox"><input name="search" type="checkbox" checked={search} onChange={(event) => setSearch(event.target.checked)} /> Поиск по бренду в интернете</label>
         <button type="button" className="secondary" onClick={estimate} disabled={!!pending || (!description.trim() && !image)}>
-          {pending === "estimate" ? "Считаем КБЖУ…" : pending === "photo" ? "Готовим фото…" : "Оценить КБЖУ"}
+          {pending === "estimate" ? "Считаем КБЖУ…" : pending === "photo" ? "Готовим фото…" : search ? "Найти и оценить КБЖУ" : "Оценить КБЖУ"}
         </button>
         <p className="field-note">Описание и фото отправляются в DeepSeek по этой кнопке.</p>
         {estimateError && <p className="error" role="alert">{estimateError}</p>}
