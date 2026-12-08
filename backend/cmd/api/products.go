@@ -94,14 +94,14 @@ func (a *app) lookupCatalog(ctx context.Context, code string) (catalogProduct, e
 	return result.Product, nil
 }
 
-func (a *app) product(w http.ResponseWriter, r *http.Request, user account) {
+func (a *app) product(w http.ResponseWriter, r *http.Request, _ account) {
 	code := r.PathValue("code")
 	if !validGTIN(code) {
 		fail(w, 400, "Проверьте цифры под штрихкодом упаковки.")
 		return
 	}
 	var saved productView
-	lookupErr := a.db.QueryRow(r.Context(), "SELECT card FROM saved_products WHERE account_id=$1 AND product_key=$2", user.ID, canonicalBarcode(code)).Scan(&saved)
+	lookupErr := a.db.QueryRow(r.Context(), "SELECT card FROM barcode_products WHERE barcode=$1", canonicalBarcode(code)).Scan(&saved)
 	if lookupErr == nil {
 		send(w, 200, saved)
 		return

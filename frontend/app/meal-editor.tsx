@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, Check, Plus, ScanLine, Trash2, X } from "lucide-react";
+import { Pencil, ScanBarcode, Camera, Check, Plus, ScanLine, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { preparePhoto } from "./photo";
 import { EstimateBreakdown } from "./estimate-breakdown";
@@ -41,6 +41,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
   const descriptionField = useRef<HTMLTextAreaElement>(null);
   const [initialValues] = useState(() => fields(entry.meal ?? entry.preset));
   const [productSelected, setProductSelected] = useState(false);
+  const [method, setMethod] = useState<"catalog" | "estimate" | "manual">(entry.preset || entry.meal ? "manual" : "catalog");
   const [values, setValues] = useState(initialValues);
   const [kind, setKind] = useState<Kind>(entry.meal?.kind ?? entry.kind ?? "breakfast");
   const [day, setDay] = useState(entry.meal ? dateKey(new Date(entry.meal.eatenAt)) : date);
@@ -67,6 +68,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
     return () => { element?.close(); };
   }, []);
 
+  const showFields = method === "manual" || (method === "estimate" && items.length > 0);
   const dirty = productSelected || Boolean(description || image) ||
     Object.entries(initialValues).some(([key, value]) => value !== values[key as keyof EntryFields]) ||
     kind !== (entry.meal?.kind ?? entry.kind ?? "breakfast") ||
@@ -123,7 +125,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (productSelected) return;
+    if (!showFields) return;
     void savePortion({ name: values.name.trim(), grams: Number(values.grams), kcal: Number(values.kcal),
       protein: Number(values.protein), fat: Number(values.fat), carbs: Number(values.carbs) });
   }
@@ -181,18 +183,24 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
           <label>Время<input name="time" type="time" value={time} required onChange={(event) => setTime(event.target.value)} /></label>
         </div>
       </fieldset>
-      {!productSelected && !entry.meal && !entry.preset && <RecentMeals disabled={!!pending} onUse={(portion) => {
-        setValues(fields(portion)); setProductNote(undefined); clearEstimate();
+      {(!entry.preset || ai) && <div className="entry-methods" role="group" aria-label="Способ записи">
+        {([{key:"catalog",label:"Продукт",icon:ScanBarcode},{key:"estimate",label:"Фото и текст",icon:Camera},{key:"manual",label:"Вручную",icon:Pencil}] as const)
+          .filter(({key}) => (!entry.preset || key !== "catalog") && (ai || key !== "estimate")).map(({key,label,icon:Icon}) => <button key={key} type="button" aria-pressed={method === key} disabled={!!pending}
+            onClick={() => setMethod(key)}><Icon size={18} aria-hidden="true" />{label}</button>)}
+      </div>}
+      {method === "manual" && !entry.meal && !entry.preset && <RecentMeals disabled={!!pending} onUse={(portion) => {
+        setValues(fields(portion)); setMethod("manual"); setProductNote(undefined); clearEstimate();
       }} />}
-      {!entry.preset && <ProductScanner ai={ai} disabled={!!pending} saveLabel={entry.meal ? "Сохранить изменения" : entry.planned ? "Добавить в план" : "Добавить в дневник"} onProductSelected={setProductSelected} onSavePortion={savePortion} onDescribe={(text) => {
+      {!entry.preset && <div hidden={method !== "catalog"}><ProductScanner active={method === "catalog"} onManual={() => setMethod("manual")} ai={ai} disabled={!!pending} saveLabel={entry.meal ? "Сохранить изменения" : entry.planned ? "Добавить в план" : "Добавить в дневник"} onProductSelected={setProductSelected} onSavePortion={savePortion} onDescribe={(text) => {
         if (text) setDescription(text);
         setSearch(false);
         clearEstimate();
-        descriptionField.current?.focus();
+        setMethod("estimate");
+        requestAnimationFrame(() => descriptionField.current?.focus());
       }} onBusy={(busy) => setPending(busy ? "scan" : null)} onApply={(portion, text, source) => {
         setValues(fields(portion)); setProductNote({ text, source }); clearEstimate();
-      }} />}
-      {ai && !productSelected && <fieldset className="estimate-box" disabled={!!pending}>
+      }} /></div>}
+      {ai && method === "estimate" && <fieldset className="estimate-box" disabled={!!pending}>
         <legend><ScanLine size={17} aria-hidden="true" /> Оценка DeepSeek</legend>
         <label>Описание порции<textarea ref={descriptionField} name="description" rows={2} maxLength={400} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Например, 3 варёных яйца или 200 г йогурта с названием бренда…" /></label>
         <p className="field-note">Можно просто сфотографировать тарелку. Получишь примерную порцию и сможешь поправить цифры перед сохранением.</p>
@@ -223,7 +231,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
           {sources.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title || new URL(source.url).hostname}</a></li>)}
         </ul>}
       </fieldset>}
-      {!productSelected && <fieldset disabled={!!pending}>
+      {showFields && <fieldset disabled={!!pending}>
         <legend>{entry.planned ? "Данные для плана" : "Данные для дневника"}</legend>
         {productNote && <p className="field-note" role="status">{productNote.text} {productNote.source && <a href={productNote.source.url} target="_blank" rel="noreferrer">{productNote.source.title}</a>}</p>}
         <label>Название<input name="meal" ref={titleField} value={values.name} onChange={(event) => setValues({ ...values, name: event.target.value })} maxLength={160} required /></label>
@@ -235,7 +243,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
         </div>
       </fieldset>}
       {error && <p className="error" role="alert">{error}</p>}
-      {!productSelected && <div className="editor-actions">
+      {showFields && <div className="editor-actions">
         <button className="primary" disabled={!!pending}>
           {entry.meal ? <Check size={18} aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />}
           {pending === "save" ? "Сохраняем…" : entry.meal ? "Сохранить изменения" : entry.planned ? "Добавить в план" : "Добавить в дневник"}

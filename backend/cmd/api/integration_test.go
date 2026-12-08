@@ -92,11 +92,27 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 	`, pgx.QueryExecModeSimpleProtocol); err != nil {
 		t.Fatal("seed legacy activity:", err)
 	}
+	legacyProducts, err := migrations.ReadFile("migrations/012_saved_products.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, string(legacyProducts)+`
+        INSERT INTO schema_migrations VALUES ('012_saved_products.sql');
+        INSERT INTO saved_products VALUES
+        (900,'00000012345670','Old card','{"name":"Old card","barcode":"12345670","provider":"label","saved":true,"productNote":"personal"}'),
+        (900,'name:private','Private','{"name":"Private"}');
+    `, pgx.QueryExecModeSimpleProtocol); err != nil {
+		t.Fatal(err)
+	}
 	if err := migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	if err := migrate(ctx, db); err != nil {
 		t.Fatal("second migration run:", err)
+	}
+	var legacyCard string
+	if err := db.QueryRow(ctx, "SELECT card::text FROM barcode_products WHERE barcode='00000012345670'").Scan(&legacyCard); err != nil || !strings.Contains(legacyCard, "Old card") || strings.Contains(legacyCard, "personal") {
+		t.Fatalf("shared migration: %s (%v)", legacyCard, err)
 	}
 	var retained string
 	if err := db.QueryRow(ctx, "SELECT name FROM meals WHERE account_id=900 AND id=900").Scan(&retained); err != nil || retained != "Legacy meal" {
@@ -531,19 +547,16 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 		func() {
 			defer func() { a.provider = original }()
 			var product productView
-			result := request("GET", "/api/products/00036000291452", "", session, "", 200)
+			result := request("GET", "/api/products/00036000291452", "", second.Value, "", 200)
 			if err := json.Unmarshal(result.Body.Bytes(), &product); err != nil || !product.Saved || product.Unit != "мл" || product.Kcal != 50 {
 				t.Fatalf("unexpected saved card: %s", result.Body)
 			}
-			found := request("GET", "/api/products/search?q=Кефир", "", session, "", 200)
+			found := request("GET", "/api/products/search?q=Кефир", "", second.Value, "", 200)
 			if strings.Count(found.Body.String(), `"saved":true`) != 1 {
 				t.Fatalf("expected one personal card: %s", found.Body)
 			}
 		}()
-		other := request("GET", "/api/products/036000291452", "", second.Value, "", 200)
-		if strings.Contains(other.Body.String(), "Кефир") {
-			t.Fatal("another user saw private product")
-		}
+		request("POST", "/api/meals", cardMeal, second.Value, origin, 201)
 		request("POST", "/api/meals", strings.Replace(cardMeal, "036000291452", "036000291453", 1), session, origin, 400)
 	})
 	testTrackerAndPush(t, ctx, a, request, session, second.Value)

@@ -139,7 +139,11 @@ func (a *app) searchProducts(w http.ResponseWriter, r *http.Request, user accoun
 		fail(w, 400, "Введи название товара от 2 до 100 символов.")
 		return
 	}
-	rows, err := a.db.Query(r.Context(), "SELECT card FROM saved_products WHERE account_id=$1 AND lower(name)=lower($2) ORDER BY product_key LIMIT 8", user.ID, query)
+	rows, err := a.db.Query(r.Context(), `SELECT card FROM (
+        SELECT product_key,card FROM saved_products WHERE account_id=$1 AND product_key LIKE 'name:%' AND lower(name)=lower($2)
+        UNION ALL
+        SELECT barcode,card FROM barcode_products WHERE lower(name)=lower($2)
+    ) AS matches ORDER BY product_key LIMIT 8`, user.ID, query)
 	if err != nil {
 		unexpected(w, err)
 		return

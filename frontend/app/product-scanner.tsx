@@ -30,7 +30,9 @@ function attribution(product: Product): Source | undefined {
   return { title: "Данные: " + (product.provider === "perek" ? "perek.us" : product.provider === "web" ? new URL(product.url).hostname : "Open Food Facts"), url: product.url };
 }
 
-export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe, onSavePortion, saveLabel, onProductSelected }: {
+export function ProductScanner({ active, onManual, disabled, ai, onBusy, onApply, onDescribe, onSavePortion, saveLabel, onProductSelected }: {
+  active: boolean;
+  onManual: () => void;
   disabled: boolean;
   ai: boolean;
   onBusy: (busy: boolean) => void;
@@ -167,7 +169,7 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe, onSa
 
   return <fieldset className="estimate-box" disabled={disabled}>
     <legend><ScanBarcode size={17} aria-hidden="true" /> Поиск продукта</legend>
-    {live ? <LiveBarcode onCode={(value) => void find(value)} onClose={() => setLive(false)} /> :
+    {active && live ? <LiveBarcode onCode={(value) => void find(value)} onClose={() => setLive(false)} /> :
       <div className="barcode-actions">
         <button className="primary" type="button" onClick={() => {setError("");setLive(true);}}>
           <Camera size={18} aria-hidden="true" /> Сканировать камерой
@@ -229,13 +231,13 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe, onSa
     {product && <div className="product-result" aria-live="polite">
       <strong>{product.name}{product.brand && " · " + product.brand}</strong>
       <p className="field-note">На 100 {product.unit} · {number.format(product.kcal)} ккал · {macros.map(({key, short}) => short + " " + number.format(product[key])).join(" · ")}</p>
-      {product.saved && <p className="field-note">Из твоих сохранённых продуктов</p>}
-      {linkCode && !binding && <p className="field-note">{product.saved ? "Штрихкод" : "При сохранении порции запомним штрихкод"} {linkCode}</p>}
+      {product.saved && <p className="field-note">{product.barcode ? "Из общего каталога по штрихкоду" : "Из твоих сохранённых продуктов"}</p>}
+      {linkCode && !binding && <p className="field-note">{product.saved ? "Штрихкод" : "При сохранении добавим в общий каталог ·"} {linkCode}</p>}
       {(!product.saved || !product.barcode || productCode(linkCode) !== productCode(product.barcode)) && <>
         <button type="button" className="link" onClick={() => setBinding(!binding)}>{binding ? "Скрыть ввод штрихкода" : linkCode ? "Изменить штрихкод" : "Привязать штрихкод"}</button>
         {binding && <div>
           <label>Штрихкод продукта<input value={linkCode} maxLength={23} inputMode="numeric" onChange={(event) => setLinkCode(event.target.value)} /></label>
-          <LiveBarcode onCode={(value) => {setLinkCode(value);setBinding(false);}} onClose={() => setBinding(false)} />
+          {active && <LiveBarcode onCode={(value) => {setLinkCode(value);setBinding(false);}} onClose={() => setBinding(false)} />}
         </div>}
       </>}
       {invalidCode && <p className="field-note">Проверь цифры штрихкода или очисти поле.</p>}
@@ -259,7 +261,7 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe, onSa
       {portion && !tooLarge && <p className="field-note">В порции · {portion.kcal} ккал · {macros.map(({key, short}) => short + " " + number.format(portion[key])).join(" · ")}</p>}
       <button className="link" type="button" onClick={() => {
         if (portion && !tooLarge) onApply(portion, "КБЖУ рассчитаны для введённой порции.", source);
-        setProduct(undefined); onProductSelected(false);
+        setProduct(undefined); onProductSelected(false); onManual();
       }}>Перейти к ручному вводу</button>
       {tooLarge && <p className="error" role="alert">КБЖУ порции выше допустимых значений дневника.</p>}
       {amount && !portion && <p className="field-note">Введи количество от 0,1 до 10 000 с точностью до одного знака.</p>}

@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, CalendarDays, ChartNoAxesColumn, ClipboardList, Dumbbell, ChevronLeft, ChevronRight, CirclePlus, Coffee, Cookie, Moon, Plus, MessageCircle, Sparkles, UserRound, Sun, UsersRound, Utensils } from "lucide-react";
+import { Activity, Menu, X, BookOpen, CalendarDays, ChartNoAxesColumn, ClipboardList, Dumbbell, ChevronLeft, ChevronRight, CirclePlus, Coffee, Cookie, Moon, Plus, MessageCircle, Sparkles, UserRound, Sun, UsersRound, Utensils } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Health } from "./health";
 import { HealthAnalysis } from "./health-analysis";
@@ -42,6 +42,7 @@ export function Diary({ user }: { user: User }) {
   const [reload, setReload] = useState(0);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [notice, setNotice] = useState("");
+  const directory = useRef<HTMLDialogElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const scrolling = useRef<HTMLElement>(null);
 
@@ -60,7 +61,7 @@ export function Diary({ user }: { user: User }) {
       if (page !== "diary" && page !== "today") setNotice("");
     }
     followHash();
-    const onHashChange = () => { followHash(); scrolling.current?.scrollTo(0, 0); window.scrollTo(0, 0); };
+    const onHashChange = () => { directory.current?.close(); followHash(); scrolling.current?.scrollTo(0, 0); window.scrollTo(0, 0); };
     window.addEventListener("hashchange", onHashChange);
     return () => {
       window.removeEventListener("hashchange", onHashChange);
@@ -128,18 +129,30 @@ export function Diary({ user }: { user: User }) {
     }}>Перейти к содержимому</a>
     <header className="site-header">
       <div className="shell header-layout">
-        <Brand />
+        <a className="brand-home" href="#today" aria-label="Как жизнь? · Сегодня"><Brand /></a>
         {navigation("desktop")}
         <div className="header-actions">
           <a className="header-assistant secondary" href="#assistant/health" aria-current={page === "assistant" ? "page" : undefined} aria-label="Ассистент">
             <Sparkles size={19} aria-hidden="true" /><span>Ассистент</span>
           </a>
+          <button type="button" className="icon-button directory-trigger" aria-haspopup="dialog" aria-label="Все разделы" title="Все разделы" onClick={() => directory.current?.showModal()}><Menu size={21} aria-hidden="true" /></button>
           <a className="icon-button" href="#settings" aria-current={page === "settings" ? "page" : undefined} aria-label="Профиль" title="Профиль">
             <UserRound size={20} aria-hidden="true" />
           </a>
         </div>
       </div>
     </header>
+    <dialog className="editor directory" ref={directory} aria-labelledby="directory-title">
+      <div className="editor-header"><h2 id="directory-title">Все разделы</h2><button className="icon-button" type="button" aria-label="Закрыть меню" onClick={() => directory.current?.close()}><X size={20} /></button></div>
+      <nav className="directory-groups" aria-label="Все разделы">
+        {[
+          {title:"Мой день", links:[pages[0],pages[1],pages[2],{id:"health",label:"Дневник здоровья",icon:Activity}]},
+          {title:"Питание", links:foodPages},
+          {title:"Помощь и общение", links:[{id:"analysis",label:"Анализы",icon:ChartNoAxesColumn},{id:"assistant",label:"Ассистент",icon:Sparkles},pages[4],{id:"settings",label:"Профиль",icon:UserRound}]}
+        ].map(({title,links}) => <section key={title}><h3>{title}</h3><div>{links.map(({id,label,icon:Icon}) =>
+          <a key={id} href={"#"+id} aria-current={page === id ? "page" : undefined} onClick={() => directory.current?.close()}><Icon size={18} aria-hidden="true" />{label}</a>)}</div></section>)}
+      </nav>
+    </dialog>
     <main className="app-content" id="content" tabIndex={-1} ref={scrolling}>
       <div className="shell main">
       {food && <nav className="food-nav" aria-label="Питание">{foodPages.map(({ id, label, icon: Icon }) =>
