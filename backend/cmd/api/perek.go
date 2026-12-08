@@ -12,11 +12,16 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
 )
 
 var errIncompleteProduct = errors.New("incomplete product nutrition")
 
 type productView struct {
+	Saved    bool    `json:"saved,omitempty"`
+	Barcode  string  `json:"barcode,omitempty"`
+	Note     string  `json:"productNote,omitempty"`
 	Name     string  `json:"name"`
 	Brand    string  `json:"brand"`
 	Kcal     float64 `json:"kcal"`
@@ -89,7 +94,11 @@ func (p perekFood) view() (productView, bool) {
 		err != nil || link.Scheme != "https" || link.Host != "perek.us" || link.User != nil || !strings.HasPrefix(link.Path, "/food/") {
 		return productView{}, false
 	}
-	return productView{Name: p.Name, Brand: p.Brand.Name, Kcal: *n.Kcal, Protein: *n.Protein, Fat: *n.Fat, Carbs: *n.Carbs, Unit: p.Unit, Provider: "perek", URL: p.URL}, true
+	barcode := ""
+	if len(p.Barcodes) == 1 && validGTIN(p.Barcodes[0]) {
+		barcode = p.Barcodes[0]
+	}
+	return productView{Barcode: barcode, Name: p.Name, Brand: p.Brand.Name, Kcal: *n.Kcal, Protein: *n.Protein, Fat: *n.Fat, Carbs: *n.Carbs, Unit: p.Unit, Provider: "perek", URL: p.URL}, true
 }
 
 func (a *app) perekBarcode(ctx context.Context, code string) (productView, error) {
@@ -124,10 +133,24 @@ func (a *app) perekBarcode(ctx context.Context, code string) (productView, error
 	return productView{}, errUnknownProduct
 }
 
-func (a *app) searchProducts(w http.ResponseWriter, r *http.Request, _ account) {
+func (a *app) searchProducts(w http.ResponseWriter, r *http.Request, user account) {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	if utf8.RuneCountInString(query) < 2 || !validText(query, 100) {
 		fail(w, 400, "Введи название товара от 2 до 100 символов.")
+		return
+	}
+	rows, err := a.db.Query(r.Context(), "SELECT card FROM saved_products WHERE account_id=$1 AND lower(name)=lower($2) ORDER BY product_key LIMIT 8", user.ID, query)
+	if err != nil {
+		unexpected(w, err)
+		return
+	}
+	saved, err := pgx.CollectRows(rows, pgx.RowTo[productView])
+	if err != nil {
+		unexpected(w, err)
+		return
+	}
+	if len(saved) > 0 {
+		send(w, 200, map[string]any{"items": saved, "similar": false})
 		return
 	}
 	if a.perekKey == "" {
@@ -141,7 +164,7 @@ func (a *app) searchProducts(w http.ResponseWriter, r *http.Request, _ account) 
 		Similar bool        `json:"similar"`
 		Foods   []perekFood `json:"foods"`
 	}
-	err := a.perekRequest(ctx, "/search?"+params.Encode(), &result)
+	err = a.perekRequest(ctx, "/search?"+params.Encode(), &result)
 	if err != nil && !errors.Is(err, errUnknownProduct) {
 		slog.Warn("product name lookup failed", "error", err)
 		fail(w, 502, "Поиск по названию сейчас недоступен. Попробуй считать этикетку.")

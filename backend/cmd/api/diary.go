@@ -131,10 +131,14 @@ func (a *app) recentMeals(w http.ResponseWriter, r *http.Request, user account) 
 }
 
 func (a *app) saveMeal(w http.ResponseWriter, r *http.Request, user account) {
-	var m meal
-	if !decode(w, r, 4096, &m) {
+	var input struct {
+		meal
+		Product *productView `json:"product"`
+	}
+	if !decode(w, r, 16384, &input) {
 		return
 	}
+	m := input.meal
 	m.Name = strings.TrimSpace(m.Name)
 	switch m.Kind {
 	case "breakfast", "lunch", "dinner", "snack":
@@ -147,35 +151,43 @@ func (a *app) saveMeal(w http.ResponseWriter, r *http.Request, user account) {
 		return
 	}
 	args := []any{user.ID, m.Kind, m.EatenAt, m.Name, m.Grams, m.Kcal, m.Protein, m.Fat, m.Carbs}
-	if r.Method == http.MethodPost {
-		err := a.db.QueryRow(r.Context(), `
-   INSERT INTO `+mealTable(r)+`(account_id,kind,eaten_at,name,grams,kcal,protein,fat,carbs)
-   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id
-  `, args...).Scan(&m.ID)
-		if err != nil {
-			unexpected(w, err)
-			return
-		}
-		send(w, 201, m)
+	if input.Product != nil && !validSavedProduct(input.Product) {
+		fail(w, 400, "Проверь штрихкод и КБЖУ продукта на 100 г или 100 мл.")
 		return
 	}
-	id, ok := entryID(w, r)
-	if !ok {
-		return
-	}
-	result, err := a.db.Exec(r.Context(), `
-  UPDATE `+mealTable(r)+` SET kind=$2,eaten_at=$3,name=$4,grams=$5,kcal=$6,protein=$7,fat=$8,carbs=$9 WHERE account_id=$1 AND id=$10
- `, append(args, id)...)
+	tx, err := a.db.Begin(r.Context())
 	if err != nil {
 		unexpected(w, err)
 		return
 	}
-	if result.RowsAffected() == 0 {
-		fail(w, 404, "Запись не найдена.")
+	defer tx.Rollback(r.Context())
+	status := http.StatusCreated
+	if r.Method == http.MethodPost {
+		err = tx.QueryRow(r.Context(), `INSERT INTO `+mealTable(r)+`(account_id,kind,eaten_at,name,grams,kcal,protein,fat,carbs)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, args...).Scan(&m.ID)
+	} else {
+		id, ok := entryID(w, r)
+		if !ok {
+			return
+		}
+		status = http.StatusOK
+		err = tx.QueryRow(r.Context(), `UPDATE `+mealTable(r)+` SET kind=$2,eaten_at=$3,name=$4,grams=$5,kcal=$6,protein=$7,fat=$8,carbs=$9 WHERE account_id=$1 AND id=$10 RETURNING id`, append(args, id)...).Scan(&m.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			fail(w, 404, "Запись не найдена.")
+			return
+		}
+	}
+	if err == nil && input.Product != nil {
+		err = rememberProduct(r.Context(), tx, user.ID, *input.Product)
+	}
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	if err != nil {
+		unexpected(w, err)
 		return
 	}
-	m.ID = id
-	send(w, 200, m)
+	send(w, status, m)
 }
 
 func entryID(w http.ResponseWriter, r *http.Request) (int64, bool) {

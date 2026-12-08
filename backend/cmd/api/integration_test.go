@@ -519,6 +519,33 @@ func TestDiaryAndDeepSeekAccounting(t *testing.T) {
 		t.Fatalf("incomplete label lost its evidence or fabricated totals: %s", partial.Body)
 	}
 
+	t.Run("saved product uses local nutrition across equivalent scans", func(t *testing.T) {
+		const cardMeal = `{"kind":"snack","eatenAt":"2026-02-01T10:00:00Z","name":"Кефир","grams":0,"kcal":125,"fat":5,"protein":7.5,"carbs":12.5,"product":{"barcode":"036000291452","name":"Кефир","unit":"мл","provider":"web","kcal":50,"protein":3,"fat":2,"carbs":5}}`
+		request("POST", "/api/meals", cardMeal, session, origin, 201)
+		request("POST", "/api/meals", cardMeal, session, origin, 201)
+		original := a.provider
+		a.provider = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			t.Error("saved lookup contacted external provider")
+			return nil, fmt.Errorf("unexpected external call")
+		})}
+		func() {
+			defer func() { a.provider = original }()
+			var product productView
+			result := request("GET", "/api/products/00036000291452", "", session, "", 200)
+			if err := json.Unmarshal(result.Body.Bytes(), &product); err != nil || !product.Saved || product.Unit != "мл" || product.Kcal != 50 {
+				t.Fatalf("unexpected saved card: %s", result.Body)
+			}
+			found := request("GET", "/api/products/search?q=Кефир", "", session, "", 200)
+			if strings.Count(found.Body.String(), `"saved":true`) != 1 {
+				t.Fatalf("expected one personal card: %s", found.Body)
+			}
+		}()
+		other := request("GET", "/api/products/036000291452", "", second.Value, "", 200)
+		if strings.Contains(other.Body.String(), "Кефир") {
+			t.Fatal("another user saw private product")
+		}
+		request("POST", "/api/meals", strings.Replace(cardMeal, "036000291452", "036000291453", 1), session, origin, 400)
+	})
 	testTrackerAndPush(t, ctx, a, request, session, second.Value)
 	testHealthLog(t, ctx, a, request, session, second.Value)
 	testPrivateChats(t, ctx, a, request, session, second.Value, labelUser.Value)
