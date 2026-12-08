@@ -5,13 +5,14 @@ import { useState } from "react";
 import { barcodeFromPhoto, productCode } from "./barcode";
 import { LiveBarcode } from "./live-barcode";
 import { preparePhoto } from "./photo";
-import { api, dollars, macros, message, number, RequestError, type Nutrition, type Portion, type Receipt, type Source } from "./model";
+import { api, dollars, macros, message, number, RequestError, type Estimate, type Nutrition, type Portion, type Receipt, type Source } from "./model";
 
 type Product = Nutrition & {
   name: string;
   brand: string;
   unit: "г" | "мл";
-  provider: "perek" | "openfoodfacts" | "label";
+  provider: "perek" | "openfoodfacts" | "label" | "web";
+  sources?: Source[];
   url?: string;
   note?: string;
   receipt?: Receipt;
@@ -24,12 +25,15 @@ function attribution(product: Product): Source | undefined {
   return { title: "Данные: " + (product.provider === "perek" ? "perek.us" : "Open Food Facts"), url: product.url };
 }
 
-export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
+export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe, onSavePortion, saveLabel, onWebResult }: {
   disabled: boolean;
   ai: boolean;
   onBusy: (busy: boolean) => void;
   onApply: (portion: Portion, note: string, source?: Source) => void;
-  onDescribe: (description: string, search: boolean) => void;
+  onDescribe: (description: string) => void;
+  onSavePortion: (portion: Portion) => void;
+  saveLabel: string;
+  onWebResult: (active: boolean) => void;
 }) {
   const [live, setLive] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
@@ -38,6 +42,7 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
   const [matches, setMatches] = useState<Matches>();
   const [product, setProduct] = useState<Product>();
   const [labelReceipt, setLabelReceipt] = useState<Receipt>();
+  const [searchReceipt, setSearchReceipt] = useState<Receipt>();
   const [partial, setPartial] = useState<PartialLabel>();
   const [amount, setAmount] = useState("");
   const [error, setError] = useState("");
@@ -46,24 +51,29 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
   function select(result: Product) {
     setPartial(undefined);
     setProduct(result);
+    onWebResult(result.provider === "web");
     setMatches(undefined);
     setAmount("");
     setError("");
   }
 
-  async function run(statusText: string, action: () => Promise<void>) {
+  async function run(statusText: string, action: () => Promise<void>, webSearch = false) {
     if (disabled) return;
     setLive(false);
-    setProduct(undefined);
+    setProduct(undefined); onWebResult(false);
     setMatches(undefined);
-    setLabelReceipt(undefined);
+    if (!webSearch) setLabelReceipt(undefined);
+    setSearchReceipt(undefined);
     setError("");
     setStatus(statusText);
     onBusy(true);
     try { await action(); }
     catch (error) {
       setError(error instanceof RequestError ? message(error) : error instanceof Error ? error.message : message(error));
-      if (error instanceof RequestError) setLabelReceipt(error.receipt);
+      if (error instanceof RequestError) {
+        if (webSearch) setSearchReceipt(error.receipt);
+        else setLabelReceipt(error.receipt);
+      }
       setShowSearch(true);
     } finally { setStatus(""); onBusy(false); }
   }
@@ -108,6 +118,21 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
     });
   }
 
+  async function searchNutrition() {
+    await run("Ищем КБЖУ в интернете…", async () => {
+      const basis = partial?.basis === "100ml" ? "100 мл" : partial?.basis === "100g" ? "100 г" : "100 г или 100 мл по данным товара";
+      const description = Array.from(query.trim() + ". На " + basis + ". " + (partial?.note ?? "")).slice(0, 400).join("");
+      const result = await api<Estimate>("estimate", { method: "POST", body: { description, search: true, productLookup: true } });
+      setSearchReceipt(result.receipt);
+      const item = result.items[0];
+      if (result.items.length !== 1 || item.quantity !== 100 || item.basis === "serving" ||
+          (partial?.basis && item.basis !== partial.basis)) {
+        throw new Error("Не удалось сверить единицы на упаковке. Уточни название или вариант продукта.");
+      }
+      select({ ...result, brand: "", provider: "web", unit: item.basis === "100ml" ? "мл" : "г" });
+    }, true);
+  }
+
   const normalizedAmount = amount.trim().replace(",", ".");
   const quantity = /^\d+(?:\.\d)?$/.test(normalizedAmount) ? Number(normalizedAmount) : 0;
   const portion = product && quantity >= 0.1 && quantity <= 10000 ? {
@@ -136,7 +161,7 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
       </div>}
     <div className="inline-fields">
       <label>Цифры под штрихкодом<input name="barcode" inputMode="numeric" value={code} maxLength={23}
-        onChange={(event) => {setCode(event.target.value);setProduct(undefined);setError("");}}
+        onChange={(event) => {setCode(event.target.value);setProduct(undefined); onWebResult(false);setError("");}}
         onKeyDown={(event) => {if (event.key === "Enter") {event.preventDefault();if (code.trim()) void find();}}} /></label>
       <button type="button" className="secondary" disabled={!code.trim()} onClick={() => void find()}>Найти продукт</button>
     </div>
@@ -146,7 +171,7 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
     {showSearch && <div className="catalog-fallback">
       <div className="inline-fields">
         <label>Название и бренд<input name="product-name" value={query} maxLength={100} placeholder="Например, сайра Вкусные консервы…"
-          onChange={(event) => { setQuery(event.target.value);setPartial(undefined);setMatches(undefined);setError(""); }}
+          onChange={(event) => { setQuery(event.target.value);setProduct(undefined); onWebResult(false);setPartial(undefined);setMatches(undefined);setError(""); }}
           onKeyDown={(event) => {if (event.key === "Enter") {event.preventDefault();if (query.trim().length >= 2) void search();}}} /></label>
         <button className="secondary" type="button" disabled={query.trim().length < 2} onClick={() => void search()}><Search size={16} aria-hidden="true" /> Искать</button>
       </div>
@@ -173,29 +198,40 @@ export function ProductScanner({ disabled, ai, onBusy, onApply, onDescribe }: {
             if (file) void readLabel(file);
           }} />
         </label>
-        {query.trim() && <button type="button" className="secondary" onClick={() => {
-          const basis = partial?.basis === "100ml" ? "100 мл" : partial?.basis === "100g" ? "100 г" : "100 г или 100 мл по упаковке";
-          const prefix = query.trim() + ". Расчёт на " + basis + ". ";
-          const detail = partial ? "На этикетке: " + partial.note : "";
-          onDescribe(Array.from(prefix + detail).slice(0, 400).join(""), true);
-        }}><Search size={16} aria-hidden="true" /> Поиск КБЖУ в интернете с DeepSeek</button>}
-        <button type="button" className="link" onClick={() => onDescribe(query.trim(), false)}>
+        {query.trim() && <button type="button" className="secondary" onClick={() => void searchNutrition()}>
+          <Search size={16} aria-hidden="true" /> Найти КБЖУ в интернете</button>}
+        <button type="button" className="link" onClick={() => onDescribe(query.trim())}>
           <Sparkles size={16} aria-hidden="true" /> Оценить по описанию
         </button>
       </div>}
     </div>}
     {labelReceipt && <p className="bill" role="status">{dollars.format(labelReceipt.usd)} · {labelReceipt.input + labelReceipt.output} токенов за чтение этикетки</p>}
+    {searchReceipt && <p className="bill" role="status">{dollars.format(searchReceipt.usd)} · {searchReceipt.input + searchReceipt.output} токенов за поиск КБЖУ</p>}
     {product && <div className="product-result" aria-live="polite">
       <strong>{product.name}{product.brand && " · " + product.brand}</strong>
       <p className="field-note">На 100 {product.unit} · {number.format(product.kcal)} ккал · {macros.map(({key, short}) => short + " " + number.format(product[key])).join(" · ")}</p>
       {source && <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>}
+      {product.provider === "web" && <>
+        {product.note && <p className="field-note">{product.note}</p>}
+        {product.sources?.length ? product.sources.map((link) => <a key={link.url} href={link.url} target="_blank" rel="noreferrer">{link.title || new URL(link.url).hostname}</a>)
+          : <p className="field-note">Поиск не вернул ссылку на товар. КБЖУ приблизительные.</p>}
+      </>}
       {product.provider === "label" && <p className="field-note">{product.note || "Прочитано с этикетки. Сверь цифры на фото."}</p>}
       <div className="inline-fields">
-        <label>{product.unit === "г" ? "Вес порции, г" : "Объём порции, мл"}<input name="product-quantity" inputMode="decimal" maxLength={7} value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+        <label>{product.unit === "г" ? "Вес порции, г" : "Объём порции, мл"}<input name="product-quantity" inputMode="decimal" maxLength={7} value={amount} onChange={(event) => setAmount(event.target.value)}
+          onKeyDown={(event) => {
+            if (product.provider === "web" && event.key === "Enter") {
+              event.preventDefault();
+              if (portion && !tooLarge) onSavePortion(portion);
+            }
+          }} /></label>
         <button type="button" className="secondary" disabled={!portion || tooLarge} onClick={() => {
-          if (portion) onApply(portion, `КБЖУ для ${number.format(quantity)} ${product.unit}. Сверь порцию перед сохранением.`, source);
-        }}>Подставить КБЖУ</button>
+          if (portion && product.provider === "web") onSavePortion(portion);
+          else if (portion) onApply(portion, `КБЖУ для ${number.format(quantity)} ${product.unit}. Сверь порцию перед сохранением.`, source);
+        }}>{product.provider === "web" ? saveLabel : "Подставить КБЖУ"}</button>
       </div>
+      {product.provider === "web" && portion && !tooLarge && <p className="field-note">В порции · {portion.kcal} ккал · {macros.map(({key, short}) => short + " " + number.format(portion[key])).join(" · ")}</p>}
+      {product.provider === "web" && <button className="link" type="button" onClick={() => {setProduct(undefined); onWebResult(false);}}>Вернуться к ручному вводу</button>}
       {tooLarge && <p className="error" role="alert">КБЖУ порции выше допустимых значений дневника.</p>}
       {amount && !portion && <p className="field-note">Введи количество от 0,1 до 10 000 с точностью до одного знака.</p>}
     </div>}

@@ -235,10 +235,11 @@ func aiPhotoPart(input string) (aiPart, bool) {
 
 func (a *app) estimate(w http.ResponseWriter, r *http.Request, user account) {
 	var input struct {
-		Description string `json:"description"`
-		Image       string `json:"image"`
-		Search      bool   `json:"search"`
-		Recipe      bool   `json:"recipe"`
+		Description   string `json:"description"`
+		Image         string `json:"image"`
+		Search        bool   `json:"search"`
+		Recipe        bool   `json:"recipe"`
+		ProductLookup bool   `json:"productLookup"`
 	}
 	if !decode(w, r, 2<<20, &input) {
 		return
@@ -259,6 +260,13 @@ func (a *app) estimate(w http.ResponseWriter, r *http.Request, user account) {
 	task := "Оцени съеденную порцию."
 	if input.Recipe {
 		task = "Оцени весь рецепт. Верни суммарные КБЖУ по всем ингредиентам."
+	}
+	if input.ProductLookup {
+		if input.Recipe || input.Image != "" || !input.Search || input.Description == "" {
+			fail(w, 400, "Для поиска нужно название продукта.")
+			return
+		}
+		task = "Найди КБЖУ указанного товара. Верни одну позицию для 100 г или 100 мл согласно этикетке или источнику, quantity=100. Сохрани читаемые значения. Если точного совпадения нет, пометь аналог как reference и укажи это в note."
 	}
 	parts := []aiPart{{Type: "input_text", Text: task + " Данные пользователя: " + input.Description}}
 	if input.Image != "" {

@@ -40,6 +40,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
   const titleField = useRef<HTMLInputElement>(null);
   const descriptionField = useRef<HTMLTextAreaElement>(null);
   const [initialValues] = useState(() => fields(entry.meal ?? entry.preset));
+  const [webResult, setWebResult] = useState(false);
   const [values, setValues] = useState(initialValues);
   const [kind, setKind] = useState<Kind>(entry.meal?.kind ?? entry.kind ?? "breakfast");
   const [day, setDay] = useState(entry.meal ? dateKey(new Date(entry.meal.eatenAt)) : date);
@@ -66,7 +67,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
     return () => { element?.close(); };
   }, []);
 
-  const dirty = Boolean(description || image) ||
+  const dirty = webResult || Boolean(description || image) ||
     Object.entries(initialValues).some(([key, value]) => value !== values[key as keyof EntryFields]) ||
     kind !== (entry.meal?.kind ?? entry.kind ?? "breakfast") ||
     day !== (entry.meal ? dateKey(new Date(entry.meal.eatenAt)) : date) ||
@@ -120,11 +121,17 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
     } finally { setPending(null); }
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
+  function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (webResult) return;
+    void savePortion({ name: values.name.trim(), grams: Number(values.grams), kcal: Number(values.kcal),
+      protein: Number(values.protein), fat: Number(values.fat), carbs: Number(values.carbs) });
+  }
+
+  async function savePortion(portion: Portion) {
     if (pending) return;
     const local = new Date(day + "T" + time);
-    if (!Number.isFinite(local.getTime()) || timeValue(local.toISOString()) !== time) {
+    if (!day || day < "2000-01-01" || day > "2100-12-31" || !Number.isFinite(local.getTime()) || timeValue(local.toISOString()) !== time) {
       setError("Выберите действительное местное время.");
       return;
     }
@@ -133,8 +140,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
     try {
       await api<Meal>(entry.meal ? endpoint + "/" + entry.meal.id : endpoint, {
         method: entry.meal ? "PUT" : "POST",
-        body: { kind, eatenAt: local.toISOString(), name: values.name.trim(), grams: Number(values.grams),
-          kcal: Number(values.kcal), protein: Number(values.protein), fat: Number(values.fat), carbs: Number(values.carbs) },
+        body: { kind, eatenAt: local.toISOString(), ...portion },
       });
       onSaved(day, entry.meal ? "Изменения сохранены." : entry.planned ? "Блюдо добавлено в план." : "Приём пищи добавлен.");
     } catch (error) {
@@ -175,19 +181,18 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
           <label>Время<input name="time" type="time" value={time} required onChange={(event) => setTime(event.target.value)} /></label>
         </div>
       </fieldset>
-      {!entry.meal && !entry.preset && <RecentMeals disabled={!!pending} onUse={(portion) => {
+      {!webResult && !entry.meal && !entry.preset && <RecentMeals disabled={!!pending} onUse={(portion) => {
         setValues(fields(portion)); setProductNote(undefined); clearEstimate();
       }} />}
-      {!entry.preset && <ProductScanner ai={ai} disabled={!!pending} onDescribe={(text, webSearch) => {
+      {!entry.preset && <ProductScanner ai={ai} disabled={!!pending} saveLabel={entry.meal ? "Сохранить изменения" : entry.planned ? "Добавить в план" : "Добавить в дневник"} onWebResult={setWebResult} onSavePortion={savePortion} onDescribe={(text) => {
         if (text) setDescription(text);
-        if (webSearch) setImage("");
-        setSearch(webSearch);
+        setSearch(false);
         clearEstimate();
         descriptionField.current?.focus();
       }} onBusy={(busy) => setPending(busy ? "scan" : null)} onApply={(portion, text, source) => {
         setValues(fields(portion)); setProductNote({ text, source }); clearEstimate();
       }} />}
-      {ai && <fieldset className="estimate-box" disabled={!!pending}>
+      {ai && !webResult && <fieldset className="estimate-box" disabled={!!pending}>
         <legend><ScanLine size={17} aria-hidden="true" /> Оценка DeepSeek</legend>
         <label>Описание порции<textarea ref={descriptionField} name="description" rows={2} maxLength={400} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Например, 3 варёных яйца или 200 г йогурта с названием бренда…" /></label>
         <p className="field-note">Можно просто сфотографировать тарелку. Получишь примерную порцию и сможешь поправить цифры перед сохранением.</p>
@@ -218,7 +223,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
           {sources.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title || new URL(source.url).hostname}</a></li>)}
         </ul>}
       </fieldset>}
-      <fieldset disabled={!!pending}>
+      {!webResult && <fieldset disabled={!!pending}>
         <legend>{entry.planned ? "Данные для плана" : "Данные для дневника"}</legend>
         {productNote && <p className="field-note" role="status">{productNote.text} {productNote.source && <a href={productNote.source.url} target="_blank" rel="noreferrer">{productNote.source.title}</a>}</p>}
         <label>Название<input name="meal" ref={titleField} value={values.name} onChange={(event) => setValues({ ...values, name: event.target.value })} maxLength={160} required /></label>
@@ -228,9 +233,9 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
             <input name={key} type="number" inputMode={key === "kcal" ? "numeric" : "decimal"} value={values[key]} min={0} max={limits[key]} step={key === "kcal" ? 1 : 0.1} required onChange={(event) => setValues({ ...values, [key]: event.target.value })} />
           </label>)}
         </div>
-      </fieldset>
+      </fieldset>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="editor-actions">
+      {!webResult && <div className="editor-actions">
         <button className="primary" disabled={!!pending}>
           {entry.meal ? <Check size={18} aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />}
           {pending === "save" ? "Сохраняем…" : entry.meal ? "Сохранить изменения" : entry.planned ? "Добавить в план" : "Добавить в дневник"}
@@ -238,7 +243,7 @@ export function MealEditor({ entry, date, ai, onClose, onSaved }: {
         {entry.meal && <button className="danger" type="button" disabled={!!pending} onClick={() => setConfirm(true)}>
           <Trash2 size={17} aria-hidden="true" /> Удалить запись
         </button>}
-      </div>
+      </div>}
       {confirm && <div className="delete-confirm">
         <p>Удалить «{entry.meal?.name}» {entry.planned ? "из плана" : "из дневника"}?</p>
         <button className="danger" type="button" disabled={!!pending} onClick={remove}>{pending === "delete" ? "Удаляем…" : "Удалить"}</button>
