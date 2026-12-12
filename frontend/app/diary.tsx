@@ -166,7 +166,7 @@ export function Diary({ user }: { user: User }) {
         page === "plans" || page === "workouts" ? <Tracker key={page + "/" + target} section={page} today={today} openHistory={page === "workouts" && target === "history"} /> :
         page === "diary" ? <DayView date={date} today={today} goals={targets} reload={reload} onDate={setDate} onEditor={setEditor} onEaten={() => saved(date, "Блюдо перенесено в дневник.")} /> :
         page === "week" ? <Weekly initialDate={date} goals={targets} ai={user.ai} /> :
-        page === "recipes" ? <Recipes ai={user.ai} onPlan={(preset) => setEditor({ preset, planned: true })} /> :
+        page === "recipes" ? <Recipes ai={user.ai} onPortion={(recipe, planned) => { setDate(dateKey(new Date())); setEditor({ recipe, planned }); }} /> :
         page === "table" ? <FoodTable initialDate={date} threadTarget={target} /> :
         page === "chats" ? <Chats peerID={target} onUnreadChange={refreshUnread} /> :
         page === "assistant" ? <Assistant key={target} today={today} ai={user.ai}

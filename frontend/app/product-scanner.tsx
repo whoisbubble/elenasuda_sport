@@ -1,7 +1,7 @@
 "use client";
 
 import { Camera, ScanBarcode, Search, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { barcodeFromPhoto, productCode } from "./barcode";
 import { LiveBarcode } from "./live-barcode";
 import { preparePhoto } from "./photo";
@@ -55,9 +55,17 @@ export function ProductScanner({ active, onManual, disabled, ai, onBusy, onApply
   const [binding, setBinding] = useState(false);
   const [amount, setAmount] = useState("");
   const [error, setError] = useState("");
+  const [question, setQuestion] = useState("");
+  const [reply, setReply] = useState("");
   const [status, setStatus] = useState("");
 
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (product && active) heading.current?.focus();
+  }, [product, active]);
+
   function select(result: Product, scanned = code) {
+    setQuestion(""); setReply("");
     setPartial(undefined);
     setProduct(result);
     onProductSelected(true);
@@ -73,7 +81,7 @@ export function ProductScanner({ active, onManual, disabled, ai, onBusy, onApply
     setLive(false);
     setProduct(undefined); onProductSelected(false);
     setMatches(undefined);
-    if (!webSearch) setLabelReceipt(undefined);
+    if (!webSearch) { setLabelReceipt(undefined); setQuestion(""); setReply(""); }
     setSearchReceipt(undefined);
     setError("");
     setStatus(statusText);
@@ -82,7 +90,10 @@ export function ProductScanner({ active, onManual, disabled, ai, onBusy, onApply
     catch (error) {
       setError(error instanceof RequestError ? message(error) : error instanceof Error ? error.message : message(error));
       if (error instanceof RequestError) {
-        if (webSearch) setSearchReceipt(error.receipt);
+        if (webSearch) {
+          setSearchReceipt(error.receipt);
+          if (error.needsReply) { setQuestion(message(error)); setError(""); }
+        }
         else setLabelReceipt(error.receipt);
       }
       setShowSearch(true);
@@ -135,7 +146,7 @@ export function ProductScanner({ active, onManual, disabled, ai, onBusy, onApply
     await run("Ищем КБЖУ в интернете…", async () => {
       const basis = partial?.basis === "100ml" ? "100 мл" : partial?.basis === "100g" ? "100 г" : "100 г или 100 мл по данным товара";
       const description = Array.from(query.trim() + ". На " + basis + ". " + (partial?.note ?? "")).slice(0, 400).join("");
-      const result = await api<Estimate>("estimate", { method: "POST", body: { description, search: true, productLookup: true } });
+      const result = await api<Estimate>("estimate", { method: "POST", body: { description, search: true, productLookup: true, clarification:reply, question } });
       setSearchReceipt(result.receipt);
       const item = result.items[0];
       if (result.items.length !== 1 || item.quantity !== 100 || item.basis === "serving" ||
@@ -168,8 +179,8 @@ export function ProductScanner({ active, onManual, disabled, ai, onBusy, onApply
   const source = product ? attribution(product) : undefined;
 
   return <fieldset className="estimate-box" disabled={disabled}>
-    <legend><ScanBarcode size={17} aria-hidden="true" /> Поиск продукта</legend>
-    {active && live ? <LiveBarcode onCode={(value) => void find(value)} onClose={() => setLive(false)} /> :
+    <legend className={product ? "sr-only" : undefined}><ScanBarcode size={17} aria-hidden="true" /> Поиск продукта</legend>
+    {!product && <>{active && live ? <LiveBarcode onCode={(value) => void find(value)} onClose={() => setLive(false)} /> :
       <div className="barcode-actions">
         <button className="primary" type="button" onClick={() => {setError("");setLive(true);}}>
           <Camera size={18} aria-hidden="true" /> Сканировать камерой
@@ -192,7 +203,7 @@ export function ProductScanner({ active, onManual, disabled, ai, onBusy, onApply
     {showSearch && <div className="catalog-fallback">
       <div className="inline-fields">
         <label>Название и бренд<input name="product-name" value={query} maxLength={100} placeholder="Например, сайра Вкусные консервы…"
-          onChange={(event) => { setQuery(event.target.value);setProduct(undefined); onProductSelected(false);setPartial(undefined);setMatches(undefined);setError(""); }}
+          onChange={(event) => { setQuery(event.target.value);setQuestion("");setReply("");setProduct(undefined); onProductSelected(false);setPartial(undefined);setMatches(undefined);setError(""); }}
           onKeyDown={(event) => {if (event.key === "Enter") {event.preventDefault();if (query.trim().length >= 2) void search();}}} /></label>
         <button className="secondary" type="button" disabled={query.trim().length < 2} onClick={() => void search()}><Search size={16} aria-hidden="true" /> Искать</button>
       </div>
@@ -219,19 +230,35 @@ export function ProductScanner({ active, onManual, disabled, ai, onBusy, onApply
             if (file) void readLabel(file);
           }} />
         </label>
-        {query.trim() && <button type="button" className="secondary" onClick={() => void searchNutrition()}>
-          <Search size={16} aria-hidden="true" /> Найти КБЖУ в интернете</button>}
+        {question && <label>{question}<input value={reply} maxLength={400} onChange={(e) => setReply(e.target.value)} /></label>}
+        {query.trim() && <button type="button" className="secondary" disabled={!!question && !reply.trim()} onClick={() => void searchNutrition()}>
+          <Search size={16} aria-hidden="true" /> {question ? "Учесть уточнение" : "Найти КБЖУ в интернете"}</button>}
         <button type="button" className="link" onClick={() => onDescribe(query.trim())}>
           <Sparkles size={16} aria-hidden="true" /> Оценить по описанию
         </button>
       </div>}
     </div>}
-    {labelReceipt && <p className="bill" role="status">{dollars.format(labelReceipt.usd)} · {labelReceipt.input + labelReceipt.output} токенов за чтение этикетки</p>}
+    </>}
+    {!product && <>    {labelReceipt && <p className="bill" role="status">{dollars.format(labelReceipt.usd)} · {labelReceipt.input + labelReceipt.output} токенов за чтение этикетки</p>}
     {searchReceipt && <p className="bill" role="status">{dollars.format(searchReceipt.usd)} · {searchReceipt.input + searchReceipt.output} токенов за поиск КБЖУ</p>}
-    {product && <div className="product-result" aria-live="polite">
-      <strong>{product.name}{product.brand && " · " + product.brand}</strong>
+</>}
+    {product && <div className="product-result">
+      <button type="button" className="link" onClick={() => {setProduct(undefined);onProductSelected(false);}}>← К поиску</button>
+      <h3 ref={heading} tabIndex={-1}>{product.name}{product.brand && " · " + product.brand}</h3>
       <p className="field-note">На 100 {product.unit} · {number.format(product.kcal)} ккал · {macros.map(({key, short}) => short + " " + number.format(product[key])).join(" · ")}</p>
       {product.saved && <p className="field-note">{product.barcode ? "Из общего каталога по штрихкоду" : "Из твоих сохранённых продуктов"}</p>}
+      <div className="inline-fields">
+        <label>{product.unit === "г" ? "Вес порции, г" : "Объём порции, мл"}<input name="product-quantity" inputMode="decimal" maxLength={7} value={amount} onChange={(event) => setAmount(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              save();
+            }
+          }} /></label>
+        <button type="button" className="primary" disabled={!portion || tooLarge || invalidCode} onClick={save}>{saveLabel}</button>
+      </div>
+      {portion && !tooLarge && <p className="field-note">В порции · {portion.kcal} ккал · {macros.map(({key, short}) => short + " " + number.format(portion[key])).join(" · ")}</p>}
+      <details className="product-details"><summary>Штрихкод и источник</summary>
       {linkCode && !binding && <p className="field-note">{product.saved ? "Штрихкод" : "При сохранении добавим в общий каталог ·"} {linkCode}</p>}
       {(!product.saved || !product.barcode || productCode(linkCode) !== productCode(product.barcode)) && <>
         <button type="button" className="link" onClick={() => setBinding(!binding)}>{binding ? "Скрыть ввод штрихкода" : linkCode ? "Изменить штрихкод" : "Привязать штрихкод"}</button>
@@ -248,17 +275,9 @@ export function ProductScanner({ active, onManual, disabled, ai, onBusy, onApply
           : !product.url && <p className="field-note">Поиск не вернул ссылку на товар. КБЖУ приблизительные.</p>}
       </>}
       {product.provider === "label" && <p className="field-note">{product.note || "Прочитано с этикетки. Сверь цифры на фото."}</p>}
-      <div className="inline-fields">
-        <label>{product.unit === "г" ? "Вес порции, г" : "Объём порции, мл"}<input name="product-quantity" inputMode="decimal" maxLength={7} value={amount} onChange={(event) => setAmount(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              save();
-            }
-          }} /></label>
-        <button type="button" className="secondary" disabled={!portion || tooLarge || invalidCode} onClick={save}>{saveLabel}</button>
-      </div>
-      {portion && !tooLarge && <p className="field-note">В порции · {portion.kcal} ккал · {macros.map(({key, short}) => short + " " + number.format(portion[key])).join(" · ")}</p>}
+    {labelReceipt && <p className="bill" role="status">{dollars.format(labelReceipt.usd)} · {labelReceipt.input + labelReceipt.output} токенов за чтение этикетки</p>}
+    {searchReceipt && <p className="bill" role="status">{dollars.format(searchReceipt.usd)} · {searchReceipt.input + searchReceipt.output} токенов за поиск КБЖУ</p>}
+      </details>
       <button className="link" type="button" onClick={() => {
         if (portion && !tooLarge) onApply(portion, "КБЖУ рассчитаны для введённой порции.", source);
         setProduct(undefined); onProductSelected(false); onManual();

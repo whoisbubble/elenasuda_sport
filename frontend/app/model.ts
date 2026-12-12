@@ -47,7 +47,7 @@ export const macros = [
 export const empty: Nutrition = { kcal: 0, protein: 0, fat: 0, carbs: 0 };
 
 export class RequestError extends Error {
-  constructor(message: string, public status: number, public receipt?: Receipt) { super(message); }
+  constructor(message: string, public status: number, public receipt?: Receipt, public needsReply = false) { super(message); }
 }
 
 export async function api<T>(path: string, options?: { method?: string; body?: unknown; signal?: AbortSignal }): Promise<T> {
@@ -59,7 +59,7 @@ export async function api<T>(path: string, options?: { method?: string; body?: u
     cache: "no-store",
   });
   const result = response.status === 204 ? undefined : await response.json().catch(() => undefined);
-  if (!response.ok) throw new RequestError(result?.error ?? "Сервис сейчас недоступен.", response.status, result?.receipt);
+  if (!response.ok) throw new RequestError(result?.error ?? "Сервис сейчас недоступен.", response.status, result?.receipt, result?.needsReply === true);
   return result as T;
 }
 

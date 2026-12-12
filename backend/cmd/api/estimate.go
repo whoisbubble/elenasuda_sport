@@ -49,6 +49,10 @@ type mealEstimate struct {
 
 func roundTenth(value float64) float64 { return math.Round(value*10) / 10 }
 
+type clarification string
+
+func (q clarification) Error() string { return string(q) }
+
 func parseMealEstimate(raw string, recipe bool) (mealEstimate, error) {
 	var result mealEstimate
 	var answer struct {
@@ -71,9 +75,9 @@ func parseMealEstimate(raw string, recipe bool) (mealEstimate, error) {
 	}
 	if answer.Status == "clarify" {
 		if result.Note != "" {
-			return result, errors.New(result.Note)
+			return result, clarification(result.Note)
 		}
-		return result, errors.New("Уточните продукт и съеденное количество.")
+		return result, clarification("Какой это продукт и сколько ты съел?")
 	}
 	if answer.Status != "ok" || len(answer.Items) == 0 || len(answer.Items) > 20 || !validText(result.Name, 160) || result.Name == "" {
 		return result, errors.New("Оценка неполная. Уточните состав и количество или внесите КБЖУ вручную.")

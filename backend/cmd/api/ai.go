@@ -239,6 +239,8 @@ func (a *app) estimate(w http.ResponseWriter, r *http.Request, user account) {
 		Image         string `json:"image"`
 		Search        bool   `json:"search"`
 		Recipe        bool   `json:"recipe"`
+		Question      string `json:"question"`
+		Clarification string `json:"clarification"`
 		ProductLookup bool   `json:"productLookup"`
 	}
 	if !decode(w, r, 2<<20, &input) {
@@ -257,6 +259,10 @@ func (a *app) estimate(w http.ResponseWriter, r *http.Request, user account) {
 		fail(w, 400, "Опишите порцию до 400 символов или добавьте фото.")
 		return
 	}
+	if !validText(input.Clarification, 400) || !validText(input.Question, 400) {
+		fail(w, 400, "Уточнение должно быть до 400 символов.")
+		return
+	}
 	task := "Оцени съеденную порцию."
 	if input.Recipe {
 		task = "Оцени весь рецепт. Верни суммарные КБЖУ по всем ингредиентам."
@@ -269,6 +275,9 @@ func (a *app) estimate(w http.ResponseWriter, r *http.Request, user account) {
 		task = "Найди КБЖУ указанного товара. Верни одну позицию для 100 г или 100 мл согласно этикетке или источнику, quantity=100. Сохрани читаемые значения. Если точного совпадения нет, пометь аналог как reference и укажи это в note."
 	}
 	parts := []aiPart{{Type: "input_text", Text: task + " Данные пользователя: " + input.Description}}
+	if input.Clarification != "" {
+		parts[0].Text += "\nВопрос к этой записи: " + input.Question + "\nОтвет пользователя: " + input.Clarification
+	}
 	if input.Image != "" {
 		photo, ok := aiPhotoPart(input.Image)
 		if !ok {
@@ -288,7 +297,8 @@ func (a *app) estimate(w http.ResponseWriter, r *http.Request, user account) {
 	}
 	result, err := parseMealEstimate(output, input.Recipe)
 	if err != nil {
-		send(w, 422, map[string]any{"error": err.Error(), "receipt": bill})
+		_, needsReply := err.(clarification)
+		send(w, 422, map[string]any{"error": err.Error(), "receipt": bill, "needsReply": needsReply})
 		return
 	}
 	result.Sources = sources

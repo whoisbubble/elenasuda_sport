@@ -732,3 +732,10 @@ h1, h2 { letter-spacing: -.025em; }
   .header-assistant span { display: none; }
   .header-assistant { padding-inline: .5rem; }
 }
+
+.meal-timing > summary, .product-details > summary { cursor: pointer; min-height: 44px; align-content: center; color: var(--muted); font-weight: 700; }
+.meal-timing[open] > fieldset { margin-block: .4rem; }
+.recipe-portion, .clarify-box, .product-details[open] { display: grid; gap: .75rem; }
+.product-result > .link { justify-self: start; }
+.product-result h3 { font: 700 1.45rem var(--display); margin: 0; overflow-wrap: anywhere; }
+.recipe-card summary, .recipe-layout > details > summary { cursor: pointer; }

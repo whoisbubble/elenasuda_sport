@@ -37,7 +37,7 @@ func TestMealEstimateRejectsUnusableNumbers(t *testing.T) {
 		}
 	}
 	_, err := parseMealEstimate(`{"status":"clarify","note":"Сколько граммов было в порции?"}`, false)
-	if err == nil || err.Error() != "Сколько граммов было в порции?" {
+	if question, ok := err.(clarification); !ok || string(question) != "Сколько граммов было в порции?" {
 		t.Fatalf("clarification lost: %v", err)
 	}
 }
